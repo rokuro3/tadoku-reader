@@ -1,0 +1,241 @@
+package com.rokuro3.tadoku.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.rokuro3.tadoku.data.Book
+import com.rokuro3.tadoku.data.BookStatus
+import com.rokuro3.tadoku.data.Repo
+
+@Composable
+fun LibraryScreen(modifier: Modifier, onOpen: (String) -> Unit, onImport: (Uri, Boolean) -> Unit) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { onImport(it, false) }
+    }
+    var filter by remember { mutableStateOf<BookStatus?>(null) }
+    var renaming by remember { mutableStateOf<Book?>(null) }
+    var deleting by remember { mutableStateOf<Book?>(null) }
+
+    Box(modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            item { TodayHeader() }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("すべて ${Repo.books.size}") })
+                    BookStatus.entries.forEach { s ->
+                        FilterChip(
+                            selected = filter == s, onClick = { filter = s },
+                            label = { Text("${s.label} ${Repo.books.count { it.status == s }}") },
+                        )
+                    }
+                }
+            }
+            val shown = Repo.books
+                .filter { filter == null || it.status == filter }
+                .sortedWith(compareByDescending<Book> { it.lastReadAt }.thenByDescending { it.addedAt })
+            if (Repo.books.isEmpty()) {
+                item { EmptyLibrary(onPick = { picker.launch(arrayOf("text/*", "application/octet-stream")) }) }
+            }
+            items(shown, key = { it.id }) { b ->
+                BookRow(
+                    b,
+                    onOpen = { onOpen(b.id) },
+                    onRename = { renaming = b },
+                    onDelete = { deleting = b },
+                )
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            }
+            item { Spacer(Modifier.height(96.dp)) }
+        }
+        ExtendedFloatingActionButton(
+            onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) },
+            icon = { Icon(Icons.Filled.Add, null) },
+            text = { Text("本を追加") },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        )
+    }
+
+    renaming?.let { b ->
+        var text by remember(b.id) { mutableStateOf(b.title) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("タイトルを変更") },
+            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+            confirmButton = { TextButton({ Repo.rename(b.id, text); renaming = null }) { Text("保存") } },
+            dismissButton = { TextButton({ renaming = null }) { Text("やめる") } },
+        )
+    }
+    deleting?.let { b ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("「${b.title}」を削除しますか？") },
+            text = { Text("本文は消えますが、これまでの読書記録（語数）は残ります。") },
+            confirmButton = { TextButton({ Repo.deleteBook(b.id); deleting = null }) { Text("削除") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("やめる") } },
+        )
+    }
+}
+
+@Composable
+private fun TodayHeader() {
+    val today = Repo.wordsOn(Repo.today())
+    val goal = Repo.dailyGoal
+    Surface(color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Text("今日読んだ語数", style = MaterialTheme.typography.labelLarge)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("%,d".format(today), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                Text(" / %,d 語".format(goal), Modifier.padding(bottom = 8.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { (today.toFloat() / goal).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+                color = MaterialTheme.colorScheme.secondary,
+                trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "連続 ${Repo.streak()} 日 ・ 累計 %,d 語 ・ 読了 ${Repo.totalFinished} 冊".format(Repo.totalWords),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(b.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusTag(b.status)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "%,d語".format(b.totalWords) +
+                        (if (b.finishCount > 0) " ・ ${b.finishCount}回読了" else "") +
+                        (if (b.lookups > 0) " ・ 辞書${b.lookups}回" else ""),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (b.status == BookStatus.READING) {
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LinearProgressIndicator(progress = { b.progress }, modifier = Modifier.weight(1f).height(4.dp))
+                    Text("  ${(b.progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Box {
+            IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "メニュー") }
+            DropdownMenu(menu, { menu = false }) {
+                if (b.status != BookStatus.FINISHED)
+                    DropdownMenuItem({ Text("読了にする") }, { Repo.setStatus(b.id, BookStatus.FINISHED); menu = false })
+                if (b.status == BookStatus.FINISHED)
+                    DropdownMenuItem({ Text("もう一度読む") }, { Repo.reread(b.id); menu = false })
+                if (b.status != BookStatus.UNREAD)
+                    DropdownMenuItem({ Text("未読に戻す") }, { Repo.setStatus(b.id, BookStatus.UNREAD); menu = false })
+                DropdownMenuItem({ Text("タイトルを変更") }, { onRename(); menu = false })
+                DropdownMenuItem({ Text("削除") }, { onDelete(); menu = false })
+            }
+        }
+    }
+}
+
+@Composable
+fun StatusTag(s: BookStatus) {
+    val (bg, fg) = when (s) {
+        BookStatus.UNREAD -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurface
+        BookStatus.READING -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+        BookStatus.FINISHED -> MaterialTheme.colorScheme.secondary to MaterialTheme.colorScheme.onSecondary
+    }
+    Surface(color = bg, contentColor = fg, shape = MaterialTheme.shapes.small) {
+        Text(s.label, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun EmptyLibrary(onPick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("まだ本がありません", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "英語のテキストファイル（.txt）を追加してください。" +
+                "ブラウザなどで選んだ英文を「共有」→「多読リーダー」で送っても本になります。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onPick) { Text("ファイルを選ぶ") }
+            OutlinedButton({ Repo.addBook("Sample: The Lost Umbrella", SAMPLE) }) { Text("サンプルで試す") }
+        }
+    }
+}
+
+private const val SAMPLE = """Mia had a red umbrella. She loved it very much. Every morning, she took it to the station, even on sunny days.
+
+One rainy Monday, Mia got on a crowded train. She held her umbrella in one hand and her phone in the other. At her stop, the doors opened, and people pushed her out onto the platform. The train left. Her hand was empty.
+
+"Oh no," she said. "My umbrella!"
+
+She walked to the office in the rain. Her hair was wet, and her shoes were full of water. All day, she thought about the red umbrella.
+
+In the evening, Mia went back to the station. She asked a man at the lost and found. "Did anyone bring a red umbrella?"
+
+The man smiled and opened a large box. There were black umbrellas, blue umbrellas, and clear plastic umbrellas. At the very bottom, there was one red umbrella.
+
+"Is this yours?" he asked.
+
+"Yes!" said Mia. "Thank you so much."
+
+She walked home under the red umbrella. The rain did not stop, but Mia did not mind at all."""

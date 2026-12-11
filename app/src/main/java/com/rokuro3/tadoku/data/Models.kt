@@ -1,0 +1,43 @@
+package com.rokuro3.tadoku.data
+
+enum class BookStatus(val label: String) {
+    UNREAD("未読"),
+    READING("読書中"),
+    FINISHED("読了"),
+}
+
+data class Book(
+    val id: String,
+    val title: String,
+    val totalWords: Int,
+    /** 再開位置（段落の番号） */
+    val position: Int = 0,
+    /** 今回の通読で読んだ語数（戻って読み直しても二重に数えない） */
+    val wordsRead: Int = 0,
+    val status: BookStatus = BookStatus.UNREAD,
+    /** 読み終えた回数（再読も多読では大事なので数える） */
+    val finishCount: Int = 0,
+    /** 翻訳を引いた回数 */
+    val lookups: Int = 0,
+    val addedAt: Long = System.currentTimeMillis(),
+    val lastReadAt: Long = 0L,
+    val finishedOn: String? = null,
+) {
+    val progress: Float
+        get() = if (totalWords == 0) 0f else (wordsRead.toFloat() / totalWords).coerceIn(0f, 1f)
+}
+
+data class DayLog(
+    val date: String,          // yyyy-MM-dd（端末の日付）
+    val words: Int = 0,
+    val booksFinished: Int = 0,
+)
+
+data class VocabEntry(
+    val id: String,
+    val word: String,
+    val meaning: String,
+    val context: String,
+    val bookTitle: String,
+    val date: String,
+)

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 開いた本のアイコン -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FBF8F1"
+        android:pathData="M30,38 Q42,34 53,40 L53,72 Q42,66 30,70 Z" />
+    <path
+        android:fillColor="#FBF8F1"
+        android:pathData="M78,38 Q66,34 55,40 L55,72 Q66,66 78,70 Z" />
+    <path
+        android:fillColor="#F2A541"
+        android:pathData="M64,36 L70,36 L70,52 L67,49 L64,52 Z" />
+</vector>

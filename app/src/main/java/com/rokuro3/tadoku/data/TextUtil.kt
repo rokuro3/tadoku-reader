@@ -1,0 +1,60 @@
+package com.rokuro3.tadoku.data
+
+object TextUtil {
+    private val wordRegex = Regex("[A-Za-z]+(?:['’\\-][A-Za-z]+)*")
+
+    fun countWords(text: String): Int = wordRegex.findAll(text).count()
+
+    /**
+     * テキストを段落に分ける。
+     * 空行区切りがあればそれを段落とし、段落内の改行（ハードラップ）は空白にする。
+     * 空行がない場合は1行を1段落とする。
+     */
+    fun splitParagraphs(raw: String): List<String> {
+        val text = raw.replace("\r\n", "\n").replace('\r', '\n').trimStart('﻿')
+        val blocks = text.split(Regex("\\n\\s*\\n"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val paras = if (blocks.size <= 1) {
+            text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            blocks.map { it.replace(Regex("\\s*\\n\\s*"), " ") }
+        }
+        return paras.ifEmpty { listOf("") }
+    }
+
+    private fun isWordChar(c: Char) = c.isLetter() || c == '\'' || c == '’' || c == '-'
+
+    /** offset の位置にある単語（前後の記号は除く） */
+    fun wordAt(text: String, offset: Int): String? {
+        if (text.isEmpty()) return null
+        var i = offset.coerceIn(0, text.length - 1)
+        if (!isWordChar(text[i]) && i > 0 && isWordChar(text[i - 1])) i -= 1
+        if (!isWordChar(text[i])) return null
+        var s = i
+        var e = i
+        while (s > 0 && isWordChar(text[s - 1])) s--
+        while (e < text.length - 1 && isWordChar(text[e + 1])) e++
+        val w = text.substring(s, e + 1).trim('\'', '’', '-')
+        return w.ifEmpty { null }
+    }
+
+    /** offset を含む文 */
+    fun sentenceAt(text: String, offset: Int): String {
+        if (text.isEmpty()) return ""
+        val o = offset.coerceIn(0, text.length - 1)
+        val enders = setOf('.', '!', '?')
+        var s = o
+        while (s > 0) {
+            val c = text[s - 1]
+            if (c in enders && (s >= text.length || text[s].isWhitespace() || text[s] == '"' || text[s] == '”')) break
+            s--
+        }
+        var e = o
+        while (e < text.length && text[e] !in enders) e++
+        // 閉じ引用符まで含める
+        e = (e + 1).coerceAtMost(text.length)
+        while (e < text.length && (text[e] == '"' || text[e] == '”' || text[e] == '\'' || text[e] == '’')) e++
+        return text.substring(s, e).trim()
+    }
+}
