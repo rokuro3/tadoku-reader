@@ -1,10 +1,16 @@
 package com.rokuro3.tadoku.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,10 +23,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -226,6 +234,7 @@ private fun Paragraph(text: String, fontSize: Float, onTap: (Int) -> Unit, onLon
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
     var wordJa by remember(lk) { mutableStateOf<String?>(null) }
@@ -233,6 +242,7 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
     var wantSentence by remember(lk) { mutableStateOf(lk.word == null) }
     var error by remember(lk) { mutableStateOf<String?>(null) }
     var saved by remember(lk) { mutableStateOf(false) }
+    val context = LocalContext.current
 
     LaunchedEffect(lk) {
         if (lk.word != null) {
@@ -253,23 +263,43 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
         }
-        if (lk.word != null) {
-            Text(lk.word, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(wordJa ?: "…", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(16.dp))
-        }
-        Text(lk.sentence, style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Serif)
-        if (wantSentence) {
-            Spacer(Modifier.height(8.dp))
-            Text(sentenceJa ?: "…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+        // 長押しで一部だけ選んでコピーもできるように、選択可能にしておく
+        SelectionContainer {
+            Column {
+                if (lk.word != null) {
+                    Text(lk.word, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(wordJa ?: "…", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(16.dp))
+                }
+                Text(lk.sentence, style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Serif)
+                if (wantSentence) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(sentenceJa ?: "…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                }
+            }
         }
         error?.let {
             Spacer(Modifier.height(8.dp))
             Text("翻訳できませんでした（初回はネット接続が必要です）: $it", color = MaterialTheme.colorScheme.error)
         }
         Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // ほかのAIアプリや辞書で調べる用
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (lk.word != null) {
+                OutlinedButton({ copy(context, lk.word) }) { Text("単語をコピー") }
+            }
+            OutlinedButton({ copy(context, lk.sentence) }) { Text("文をコピー") }
+            Button(
+                onClick = { askAi(context, lk) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                ),
+            ) { Text("AIに聞く") }
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!wantSentence) OutlinedButton({ wantSentence = true }) { Text("文を訳す") }
             if (lk.word != null) {
                 Button(
@@ -282,5 +312,29 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             }
             TextButton(onDone) { Text("閉じる") }
         }
+    }
+}
+
+private fun copy(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText("tadoku", text))
+    Toast.makeText(context, "コピーしました", Toast.LENGTH_SHORT).show()
+}
+
+/** 質問文をつけて、共有メニューからClaudeやGeminiなどのAIアプリに送る */
+private fun askAi(context: Context, lk: Lookup) {
+    val prompt = if (lk.word != null) {
+        "次の英文の中で「${lk.word}」はどういう意味ですか？文脈に合わせて、日本語で簡単に説明してください。\n\n英文: ${lk.sentence}"
+    } else {
+        "次の英文を自然な日本語に訳して、わかりにくい語句があれば簡単に説明してください。\n\n英文: ${lk.sentence}"
+    }
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, prompt)
+    }
+    try {
+        context.startActivity(Intent.createChooser(send, "AIアプリで聞く"))
+    } catch (e: Exception) {
+        copy(context, prompt)
     }
 }
