@@ -291,12 +291,13 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             }
             OutlinedButton({ copy(context, lk.sentence) }) { Text("文をコピー") }
             Button(
-                onClick = { askAi(context, lk) },
+                onClick = { askAi(context, lk, gemini = true) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = MaterialTheme.colorScheme.onSecondary,
                 ),
-            ) { Text("AIに聞く") }
+            ) { Text("Geminiに聞く") }
+            TextButton({ askAi(context, lk, gemini = false) }) { Text("他のAIアプリ") }
         }
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -321,16 +322,30 @@ private fun copy(context: Context, text: String) {
     Toast.makeText(context, "コピーしました", Toast.LENGTH_SHORT).show()
 }
 
-/** 質問文をつけて、共有メニューからClaudeやGeminiなどのAIアプリに送る */
-private fun askAi(context: Context, lk: Lookup) {
+private const val GEMINI_PACKAGE = "com.google.android.apps.bard"
+
+/**
+ * 質問文をつけてAIアプリに送る。
+ * gemini=true なら Gemini アプリを直接開く（入力欄に質問が入るので、送信ボタンを押すだけ）。
+ * Gemini が無いときや gemini=false のときは共有メニューから選ぶ。
+ */
+private fun askAi(context: Context, lk: Lookup, gemini: Boolean) {
     val prompt = if (lk.word != null) {
-        "次の英文の中で「${lk.word}」はどういう意味ですか？文脈に合わせて、日本語で簡単に説明してください。\n\n英文: ${lk.sentence}"
+        "次の英文の中で「${lk.word}」はどういう意味ですか？文脈に合わせて日本語で簡単に説明し、英文全体の自然な日本語訳もつけてください。\n\n英文: ${lk.sentence}"
     } else {
         "次の英文を自然な日本語に訳して、わかりにくい語句があれば簡単に説明してください。\n\n英文: ${lk.sentence}"
     }
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, prompt)
+    }
+    if (gemini) {
+        try {
+            context.startActivity(Intent(send).setPackage(GEMINI_PACKAGE))
+            return
+        } catch (e: Exception) {
+            Toast.makeText(context, "Geminiアプリが見つからないので、共有メニューを開きます", Toast.LENGTH_SHORT).show()
+        }
     }
     try {
         context.startActivity(Intent.createChooser(send, "AIアプリで聞く"))
