@@ -129,9 +129,17 @@ object Repo {
         save()
     }
 
-    fun wordsOn(date: String) = logs[date]?.words ?: 0
-    val totalWords get() = logs.values.sumOf { it.words }
-    val totalFinished get() = books.sumOf { it.finishCount }
+    /** ほかの端末の記録（共有フォルダから読み込んだもの）。合計にはこれも含める */
+    val others = mutableStateMapOf<String, RemoteLog>()
+
+    fun ownWordsOn(date: String) = logs[date]?.words ?: 0
+    fun wordsOn(date: String) = ownWordsOn(date) + others.values.sumOf { it.days[date]?.words ?: 0 }
+    fun wordsInMonth(prefix: String) =
+        (logs.values.asSequence() + others.values.asSequence().flatMap { it.days.values.asSequence() })
+            .filter { it.date.startsWith(prefix) }.sumOf { it.words }
+    val ownTotalWords get() = logs.values.sumOf { it.words }
+    val totalWords get() = ownTotalWords + others.values.sumOf { r -> r.days.values.sumOf { it.words } }
+    val totalFinished get() = books.sumOf { it.finishCount } + others.values.sumOf { r -> r.days.values.sumOf { it.booksFinished } }
 
     /** 今日（または昨日）から遡って、1語以上読んだ日が何日続いているか */
     fun streak(): Int {

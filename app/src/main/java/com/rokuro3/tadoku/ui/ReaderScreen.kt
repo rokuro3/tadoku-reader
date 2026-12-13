@@ -64,6 +64,7 @@ import com.rokuro3.tadoku.Translator
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.Sync
 import com.rokuro3.tadoku.data.TextUtil
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -106,6 +107,7 @@ fun ReaderScreen(book: Book, onClose: () -> Unit) {
         onDispose {
             val i = listState.firstVisibleItemIndex.coerceIn(0, paragraphs.size)
             Repo.recordProgress(book.id, i.coerceAtMost(paragraphs.size - 1), prefix[i])
+            Sync.syncAsync()
         }
     }
 

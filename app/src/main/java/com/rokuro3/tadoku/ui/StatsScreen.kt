@@ -32,6 +32,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.Sync
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -42,7 +53,7 @@ fun StatsScreen(modifier: Modifier) {
     val today = LocalDate.now()
     val days = (13 downTo 0).map { today.minusDays(it.toLong()) }
     val week = (0..6).sumOf { Repo.wordsOn(today.minusDays(it.toLong()).toString()) }
-    val month = Repo.logs.values.filter { it.date.startsWith(today.toString().take(7)) }.sumOf { it.words }
+    val month = Repo.wordsInMonth(today.toString().take(7))
     val total = Repo.totalWords
     val goal = Repo.dailyGoal
 
@@ -138,6 +149,9 @@ fun StatsScreen(modifier: Modifier) {
         }
 
         Spacer(Modifier.height(24.dp))
+        SyncSection()
+
+        Spacer(Modifier.height(24.dp))
         OutlinedButton({
             clipboard.setText(AnnotatedString(Repo.logMarkdown()))
             Toast.makeText(context, "Markdownでコピーしました（Obsidianに貼れます）", Toast.LENGTH_SHORT).show()
@@ -155,6 +169,93 @@ private fun Big(label: String, value: String, unit: String, modifier: Modifier) 
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Text(unit, Modifier.padding(start = 2.dp, bottom = 3.dp), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** 端末間の共有（Syncthing などで同期しているフォルダにテキストで書き出す） */
+@Composable
+private fun SyncSection() {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) Sync.setFolder(uri)
+    }
+    var renaming by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)
+    ) {
+        Text("端末間の共有", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        if (Sync.folder == null) {
+            Text(
+                "Syncthing などで同期しているフォルダを選ぶと、この端末の記録をテキストファイルで書き出し、" +
+                    "ほかの端末の記録も読み込んで合計します。",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button({ pick.launch(null) }) { Text("共有フォルダを選ぶ") }
+            return@Column
+        }
+
+        val folderName = Sync.folder?.lastPathSegment?.substringAfterLast(':') ?: ""
+        Text("フォルダ: $folderName", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "この端末: ${Sync.deviceName}（tadoku-log-${Sync.deviceId}.txt）",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            if (Sync.lastSync.isEmpty()) "まだ同期していません" else "最終同期: ${Sync.lastSync}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Sync.lastError?.let {
+            Text("同期できませんでした: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text("端末ごとの累計", style = MaterialTheme.typography.labelLarge)
+        DeviceRow("${Sync.deviceName}（この端末）", Repo.ownTotalWords, Repo.ownWordsOn(Repo.today()), "")
+        Repo.others.values.sortedBy { it.name }.forEach { r ->
+            DeviceRow(r.name, r.days.values.sumOf { it.words }, r.days[Repo.today()]?.words ?: 0, r.updated)
+        }
+        if (Repo.others.isEmpty()) {
+            Text(
+                "ほかの端末の記録はまだありません。ほかの端末でも同じフォルダを選んでください。",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ Sync.syncAsync() }) { Text("今すぐ同期") }
+            TextButton({ renaming = true }) { Text("端末名") }
+            TextButton({ pick.launch(null) }) { Text("フォルダ変更") }
+        }
+        TextButton({ Sync.clearFolder() }) { Text("共有をやめる") }
+    }
+
+    if (renaming) {
+        var name by remember { mutableStateOf(Sync.deviceName) }
+        AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text("この端末の名前") },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+            confirmButton = { TextButton({ Sync.rename(name); renaming = false }) { Text("保存") } },
+            dismissButton = { TextButton({ renaming = false }) { Text("やめる") } },
+        )
+    }
+}
+
+@Composable
+private fun DeviceRow(name: String, total: Int, today: Int, updated: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyMedium)
+            if (updated.isNotEmpty()) Text("更新 $updated", style = MaterialTheme.typography.bodySmall)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("%,d 語".format(total), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            Text("今日 %,d".format(today), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

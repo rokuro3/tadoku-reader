@@ -55,6 +55,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.documentfile:documentfile:1.0.1")
 
     // 端末内翻訳（英語→日本語、オフライン）
     implementation("com.google.mlkit:translate:17.0.3")

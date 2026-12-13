@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.Sync
 import com.rokuro3.tadoku.ui.LibraryScreen
 import com.rokuro3.tadoku.ui.ReaderScreen
 import com.rokuro3.tadoku.ui.StatsScreen
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.init(applicationContext)
+        Sync.init(applicationContext)
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
@@ -81,6 +83,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // アプリを開いたとき・閉じたときに共有フォルダと同期する
+    override fun onResume() {
+        super.onResume()
+        Sync.syncAsync()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Sync.syncAsync()
     }
 
     override fun onNewIntent(intent: Intent) {
