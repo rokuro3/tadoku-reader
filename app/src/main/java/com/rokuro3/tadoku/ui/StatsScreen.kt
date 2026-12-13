@@ -177,7 +177,7 @@ private fun Big(label: String, value: String, unit: String, modifier: Modifier) 
 @Composable
 private fun SyncSection() {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) Sync.setFolder(uri)
+        if (uri != null) Sync.chooseFolder(uri)
     }
     var renaming by remember { mutableStateOf(false) }
 

@@ -70,7 +70,7 @@ object Sync {
     }
 
     /** フォルダ選択画面（OpenDocumentTree）で選ばれたフォルダを保存 */
-    fun setFolder(uri: Uri) {
+    fun chooseFolder(uri: Uri) {
         runCatching {
             appContext.contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
