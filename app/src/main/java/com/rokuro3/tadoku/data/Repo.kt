@@ -71,6 +71,8 @@ object Repo {
         var justFinished = false
         update(id) { old ->
             var nb = old.copy(position = position, lastReadAt = System.currentTimeMillis())
+            // その日はじめて読んだら、読み始めた位置を覚えておく
+            if (old.todayDate != today()) nb = nb.copy(todayDate = today(), todayStart = old.position)
             if (delta > 0) {
                 nb = nb.copy(wordsRead = now)
                 if (nb.status == BookStatus.UNREAD) nb = nb.copy(status = BookStatus.READING)
@@ -217,6 +219,7 @@ object Repo {
                     put("status", b.status.name); put("finishCount", b.finishCount)
                     put("lookups", b.lookups); put("addedAt", b.addedAt)
                     put("lastReadAt", b.lastReadAt); put("finishedOn", b.finishedOn ?: "")
+                    put("todayDate", b.todayDate ?: ""); put("todayStart", b.todayStart)
                 })
             }
         })
@@ -262,6 +265,8 @@ object Repo {
                         addedAt = o.optLong("addedAt"),
                         lastReadAt = o.optLong("lastReadAt"),
                         finishedOn = o.optString("finishedOn").ifEmpty { null },
+                        todayDate = o.optString("todayDate").ifEmpty { null },
+                        todayStart = o.optInt("todayStart"),
                     )
                 )
             }

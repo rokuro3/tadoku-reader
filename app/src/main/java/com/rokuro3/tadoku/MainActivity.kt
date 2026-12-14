@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import com.rokuro3.tadoku.data.Repo
 import com.rokuro3.tadoku.data.Sync
 import com.rokuro3.tadoku.ui.LibraryScreen
+import com.rokuro3.tadoku.ui.PlayerScreen
 import com.rokuro3.tadoku.ui.ReaderScreen
 import com.rokuro3.tadoku.ui.StatsScreen
 import com.rokuro3.tadoku.ui.TadokuTheme
@@ -41,19 +42,29 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Repo.init(applicationContext)
         Sync.init(applicationContext)
+        Speaker.init(applicationContext)
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
             TadokuTheme {
                 var tab by rememberSaveable { mutableStateOf(0) }
                 var openId by rememberSaveable { mutableStateOf<String?>(null) }
+                var player by rememberSaveable { mutableStateOf(false) }
+                val listen: (List<Segment>) -> Unit = { segs ->
+                    Speaker.load(segs)
+                    player = true
+                }
 
                 openRequest?.let { openId = it; openRequest = null }
 
                 val current = openId?.let { Repo.book(it) }
-                if (current != null) {
+                if (player) {
+                    // 読み上げ画面を閉じても、再生は止めない（止めるのは一時停止ボタン）
+                    BackHandler { player = false }
+                    PlayerScreen(onClose = { player = false })
+                } else if (current != null) {
                     BackHandler { openId = null }
-                    ReaderScreen(book = current, onClose = { openId = null })
+                    ReaderScreen(book = current, onClose = { openId = null }, onListen = listen)
                 } else {
                     Scaffold(
                         bottomBar = {
@@ -75,7 +86,7 @@ class MainActivity : ComponentActivity() {
                     ) { pad ->
                         val m = Modifier.padding(pad)
                         when (tab) {
-                            0 -> LibraryScreen(m, onOpen = { openId = it }, onImport = ::importUri)
+                            0 -> LibraryScreen(m, onOpen = { openId = it }, onImport = ::importUri, onListen = listen, onShowPlayer = { player = true })
                             1 -> StatsScreen(m)
                             else -> VocabScreen(m)
                         }

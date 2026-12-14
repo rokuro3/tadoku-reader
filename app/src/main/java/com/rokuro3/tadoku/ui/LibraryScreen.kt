@@ -48,19 +48,30 @@ import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.Segment
+import com.rokuro3.tadoku.Speaker
+import androidx.compose.material3.Button
 
 @Composable
-fun LibraryScreen(modifier: Modifier, onOpen: (String) -> Unit, onImport: (Uri, Boolean) -> Unit) {
+fun LibraryScreen(
+    modifier: Modifier,
+    onOpen: (String) -> Unit,
+    onImport: (Uri, Boolean) -> Unit,
+    onListen: (List<Segment>) -> Unit,
+    onShowPlayer: () -> Unit,
+) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { onImport(it, false) }
     }
     var filter by remember { mutableStateOf<BookStatus?>(null) }
     var renaming by remember { mutableStateOf<Book?>(null) }
     var deleting by remember { mutableStateOf<Book?>(null) }
+    var listening by remember { mutableStateOf<Book?>(null) }
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
             item { TodayHeader() }
+            item { ListenBar(onListen, onShowPlayer) }
             item {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -87,6 +98,7 @@ fun LibraryScreen(modifier: Modifier, onOpen: (String) -> Unit, onImport: (Uri, 
                     onOpen = { onOpen(b.id) },
                     onRename = { renaming = b },
                     onDelete = { deleting = b },
+                    onListen = { listening = b },
                 )
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             }
@@ -108,6 +120,31 @@ fun LibraryScreen(modifier: Modifier, onOpen: (String) -> Unit, onImport: (Uri, 
             text = { OutlinedTextField(text, { text = it }, singleLine = true) },
             confirmButton = { TextButton({ Repo.rename(b.id, text); renaming = null }) { Text("保存") } },
             dismissButton = { TextButton({ renaming = null }) { Text("やめる") } },
+        )
+    }
+    listening?.let { b ->
+        AlertDialog(
+            onDismissRequest = { listening = null },
+            title = { Text("「${b.title}」を聞く") },
+            text = {
+                Column {
+                    val todayRange = todaySegment(b)
+                    if (todayRange != null) {
+                        TextButton({ onListen(listOf(todayRange)); listening = null }) { Text("今日読んだところ") }
+                    }
+                    if (b.wordsRead > 0) {
+                        TextButton({ onListen(listOf(readSegment(b))); listening = null }) {
+                            Text(if (b.status == BookStatus.FINISHED) "読んだところ（全部）" else "読んだところ（最初〜今の位置）")
+                        }
+                    }
+                    TextButton({ onListen(listOf(Segment(b.id, 0, Int.MAX_VALUE))); listening = null }) { Text("最初から最後まで") }
+                    if (b.position > 0 && b.status != BookStatus.FINISHED) {
+                        TextButton({ onListen(listOf(Segment(b.id, b.position, Int.MAX_VALUE))); listening = null }) { Text("今の位置から（先読み）") }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ listening = null }) { Text("やめる") } },
         )
     }
     deleting?.let { b ->
@@ -149,7 +186,7 @@ private fun TodayHeader() {
 }
 
 @Composable
-private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onListen: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
@@ -179,6 +216,7 @@ private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete:
         Box {
             IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "メニュー") }
             DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("聞く（読み上げ）") }, { onListen(); menu = false })
                 if (b.status != BookStatus.FINISHED)
                     DropdownMenuItem({ Text("読了にする") }, { Repo.setStatus(b.id, BookStatus.FINISHED); menu = false })
                 if (b.status == BookStatus.FINISHED)
@@ -188,6 +226,36 @@ private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete:
                 DropdownMenuItem({ Text("タイトルを変更") }, { onRename(); menu = false })
                 DropdownMenuItem({ Text("削除") }, { onDelete(); menu = false })
             }
+        }
+    }
+}
+
+/** 今日読んだところ（段落の範囲）。今日読んでいなければ null */
+fun todaySegment(b: Book): Segment? {
+    if (b.todayDate != Repo.today()) return null
+    val from = if (b.todayStart > b.position) 0 else b.todayStart
+    val to = if (b.wordsRead >= b.totalWords) Int.MAX_VALUE else b.position + 1
+    return if (to > from) Segment(b.id, from, to) else null
+}
+
+/** これまで読んだところ全体 */
+fun readSegment(b: Book): Segment =
+    Segment(b.id, 0, if (b.wordsRead >= b.totalWords) Int.MAX_VALUE else b.position + 1)
+
+/** ベッドで聞く用：今日読んだところをまとめて聞く */
+@Composable
+private fun ListenBar(onListen: (List<Segment>) -> Unit, onShowPlayer: () -> Unit) {
+    val today = Repo.books.filter { it.todayDate == Repo.today() }.sortedBy { it.lastReadAt }.mapNotNull(::todaySegment)
+    if (today.isEmpty() && Speaker.items.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (today.isNotEmpty()) {
+            Button({ onListen(today) }) { Text("今日読んだところを聞く（${today.size}冊）") }
+        }
+        if (Speaker.items.isNotEmpty()) {
+            OutlinedButton(onShowPlayer) { Text(if (Speaker.playing) "再生中 ▶" else "読み上げ画面") }
         }
     }
 }

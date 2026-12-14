@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rokuro3.tadoku.Segment
 import com.rokuro3.tadoku.Translator
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
@@ -75,7 +76,7 @@ private data class Lookup(val word: String?, val sentence: String)
 
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
-fun ReaderScreen(book: Book, onClose: () -> Unit) {
+fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("reader", Context.MODE_PRIVATE) }
     var fontSize by remember { mutableFloatStateOf(prefs.getFloat("fontSize", 19f)) }
@@ -125,6 +126,9 @@ fun ReaderScreen(book: Book, onClose: () -> Unit) {
                         live.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium,
                     )
+                    TextButton({
+                        onListen(listOf(Segment(book.id, listState.firstVisibleItemIndex, paragraphs.size)))
+                    }) { Text("聞く", color = MaterialTheme.colorScheme.onPrimary) }
                     TextButton({ fontSize = (fontSize - 1).coerceAtLeast(13f); prefs.edit().putFloat("fontSize", fontSize).apply() }) {
                         Text("A−", color = MaterialTheme.colorScheme.onPrimary)
                     }

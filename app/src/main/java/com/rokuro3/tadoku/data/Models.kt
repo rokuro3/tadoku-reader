@@ -22,6 +22,9 @@ data class Book(
     val addedAt: Long = System.currentTimeMillis(),
     val lastReadAt: Long = 0L,
     val finishedOn: String? = null,
+    /** 今日読み始めた位置（今日読んだところを聞く用） */
+    val todayDate: String? = null,
+    val todayStart: Int = 0,
 ) {
     val progress: Float
         get() = if (totalWords == 0) 0f else (wordsRead.toFloat() / totalWords).coerceIn(0f, 1f)
