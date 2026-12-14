@@ -40,7 +40,10 @@ object Repo {
     fun addBook(title: String, text: String): Book {
         val id = UUID.randomUUID().toString()
         File(booksDir, "$id.txt").writeText(text)
-        val book = Book(id = id, title = title.ifBlank { "無題" }, totalWords = TextUtil.countWords(text))
+        val book = Book(
+            id = id, title = title.ifBlank { "無題" }, totalWords = TextUtil.countWords(text),
+            level = Level.textLevel(text),
+        )
         books.add(0, book)
         save()
         return book
@@ -64,17 +67,37 @@ object Repo {
      * これまで読んだ所より先に進んだ分だけを今日の語数に足す。
      * 最後まで読んだら読了にして true を返す。
      */
+    /** 本ごとの「最後に読み進めた時刻」（読む速さの計算用。保存はしない） */
+    private val lastProgressAt = mutableMapOf<String, Long>()
+
+    /** 本を開いた時刻を記録（ここから読書時間を数える） */
+    fun startSession(id: String) {
+        lastProgressAt[id] = System.currentTimeMillis()
+    }
+
     fun recordProgress(id: String, position: Int, wordsReadNow: Int): Boolean {
         val b = book(id) ?: return false
         val now = wordsReadNow.coerceAtMost(b.totalWords)
         val delta = now - b.wordsRead
         var justFinished = false
+        // 読んだ時間：前回読み進めてからの時間。長すぎる（手を止めていた）ときは数えない
+        val t = System.currentTimeMillis()
+        var addMillis = 0L
+        var addWords = 0
+        if (delta > 0) {
+            lastProgressAt[id]?.let { last ->
+                val gap = t - last
+                val cap = maxOf(120_000L, delta * 60_000L / 40)   // 1分40語より遅いなら放置とみなす
+                if (gap in 1..cap) { addMillis = gap; addWords = delta }
+            }
+            lastProgressAt[id] = t
+        }
         update(id) { old ->
             var nb = old.copy(position = position, lastReadAt = System.currentTimeMillis())
             // その日はじめて読んだら、読み始めた位置を覚えておく
             if (old.todayDate != today()) nb = nb.copy(todayDate = today(), todayStart = old.position)
             if (delta > 0) {
-                nb = nb.copy(wordsRead = now)
+                nb = nb.copy(wordsRead = now, readMillis = old.readMillis + addMillis, timedWords = old.timedWords + addWords)
                 if (nb.status == BookStatus.UNREAD) nb = nb.copy(status = BookStatus.READING)
                 if (now >= old.totalWords && old.status != BookStatus.FINISHED) {
                     nb = nb.copy(
@@ -110,6 +133,16 @@ object Repo {
     /** 再読：位置を最初に戻し、もう一度語数を数えられるようにする（読了回数は残す） */
     fun reread(id: String) = update(id) {
         it.copy(status = BookStatus.READING, wordsRead = 0, position = 0)
+    }
+
+    fun setManualLevel(id: String, level: Int) = update(id) { it.copy(levelManual = level) }
+
+    /** レベル未計算の本（以前に追加した本）を計算する。時間がかかるので裏で呼ぶ */
+    fun ensureLevels() {
+        books.filter { it.level == 0 }.map { it.id }.forEach { id ->
+            val lv = Level.textLevel(bookText(id))
+            update(id) { it.copy(level = lv) }
+        }
     }
 
     fun rename(id: String, title: String) = update(id) { it.copy(title = title.ifBlank { it.title }) }
@@ -220,6 +253,8 @@ object Repo {
                     put("lookups", b.lookups); put("addedAt", b.addedAt)
                     put("lastReadAt", b.lastReadAt); put("finishedOn", b.finishedOn ?: "")
                     put("todayDate", b.todayDate ?: ""); put("todayStart", b.todayStart)
+                    put("level", b.level); put("levelManual", b.levelManual)
+                    put("readMillis", b.readMillis); put("timedWords", b.timedWords)
                 })
             }
         })
@@ -267,6 +302,10 @@ object Repo {
                         finishedOn = o.optString("finishedOn").ifEmpty { null },
                         todayDate = o.optString("todayDate").ifEmpty { null },
                         todayStart = o.optInt("todayStart"),
+                        level = o.optInt("level"),
+                        levelManual = o.optInt("levelManual"),
+                        readMillis = o.optLong("readMillis"),
+                        timedWords = o.optInt("timedWords"),
                     )
                 )
             }

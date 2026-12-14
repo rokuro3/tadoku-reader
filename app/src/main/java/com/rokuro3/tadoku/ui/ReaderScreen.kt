@@ -96,6 +96,7 @@ fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> U
 
     // スクロールして通り過ぎた段落の分だけ「読んだ」と記録する
     LaunchedEffect(book.id) {
+        Repo.startSession(book.id)
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .debounce(800)

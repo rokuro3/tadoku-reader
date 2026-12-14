@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.rokuro3.tadoku.data.Level
 import com.rokuro3.tadoku.data.Repo
 import com.rokuro3.tadoku.data.Sync
 import com.rokuro3.tadoku.ui.LibraryScreen
@@ -40,7 +41,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Level.init(applicationContext)
         Repo.init(applicationContext)
+        // 以前に追加した本のレベルを裏で計算する
+        Thread { runCatching { Repo.ensureLevels() } }.start()
         Sync.init(applicationContext)
         Speaker.init(applicationContext)
         if (savedInstanceState == null) handleIntent(intent)

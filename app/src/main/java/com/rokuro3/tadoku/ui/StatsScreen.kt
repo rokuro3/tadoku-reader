@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.Level
+import com.rokuro3.tadoku.data.Fit
 import com.rokuro3.tadoku.data.Sync
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,6 +74,9 @@ fun StatsScreen(modifier: Modifier) {
             Big("読了", "${Repo.totalFinished}", "冊", Modifier.weight(1f))
             Big("連続", "${Repo.streak()}", "日", Modifier.weight(1f))
         }
+
+        Spacer(Modifier.height(24.dp))
+        LevelSection()
 
         // 100万語までの道のり（多読でよく使われる目安）
         Spacer(Modifier.height(24.dp))
@@ -257,5 +262,72 @@ private fun DeviceRow(name: String, total: Int, today: Int, updated: String) {
             Text("%,d 語".format(total), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
             Text("今日 %,d".format(today), style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+/** 読み方から推定したレベル */
+@Composable
+private fun LevelSection() {
+    val est = Level.estimate(Repo.books)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.primary).padding(16.dp)
+    ) {
+        val on = MaterialTheme.colorScheme.onPrimary
+        Text("推定レベル（読み方から）", color = on, style = MaterialTheme.typography.labelLarge)
+        if (est == null) {
+            Text(
+                "まだ判定できません。どれか1冊を300語以上読むと、読む速さと辞書の回数から推定を始めます。",
+                color = on, style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
+            val s = Level.step50(est.score)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("TOEIC $s", color = on, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                Text(" 点前後", color = on, modifier = Modifier.padding(bottom = 8.dp))
+            }
+            Text(
+                "スムーズに読めそうな本：${Level.step50(est.score - 100)}〜$s 点相当\n" +
+                    "根拠 ${est.books} 冊 ・ 目安なので ±100点ほどの幅があります（リーディング寄り）",
+                color = on, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+
+    // 本ごとの内訳
+    val judged = Repo.books.filter { Level.fit(it) != null && Level.bookLevel(it) > 0 }
+        .sortedByDescending { Level.bookLevel(it) }
+    if (judged.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        judged.forEach { b ->
+            val f = Level.fit(b)!!
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(b.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    Text(
+                        "TOEIC ${Level.step50(Level.bookLevel(b))}相当" +
+                            (Level.wpm(b)?.let { " ・ 毎分${it}語" } ?: "") +
+                            " ・ 辞書 %.1f回/千語".format(Level.lookupsPer1000(b)),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                val color = when (f) {
+                    Fit.SMOOTH -> MaterialTheme.colorScheme.secondary
+                    Fit.SOME -> MaterialTheme.colorScheme.surfaceVariant
+                    else -> MaterialTheme.colorScheme.errorContainer
+                }
+                Text(
+                    f.label,
+                    Modifier.clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        Text(
+            "判定の基準：スムーズ＝毎分150語以上かつ辞書が千語に3回以下／難しい＝毎分90語未満か辞書が千語に10回超／" +
+                "中断＝読みかけのまま2週間以上",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

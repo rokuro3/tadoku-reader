@@ -48,6 +48,9 @@ import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.Level
+import com.rokuro3.tadoku.data.Estimate
+import androidx.compose.material3.Slider
 import com.rokuro3.tadoku.Segment
 import com.rokuro3.tadoku.Speaker
 import androidx.compose.material3.Button
@@ -67,6 +70,8 @@ fun LibraryScreen(
     var renaming by remember { mutableStateOf<Book?>(null) }
     var deleting by remember { mutableStateOf<Book?>(null) }
     var listening by remember { mutableStateOf<Book?>(null) }
+    var leveling by remember { mutableStateOf<Book?>(null) }
+    val est = Level.estimate(Repo.books)
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
@@ -99,6 +104,8 @@ fun LibraryScreen(
                     onRename = { renaming = b },
                     onDelete = { deleting = b },
                     onListen = { listening = b },
+                    est = est,
+                    onSetLevel = { leveling = b },
                 )
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             }
@@ -120,6 +127,32 @@ fun LibraryScreen(
             text = { OutlinedTextField(text, { text = it }, singleLine = true) },
             confirmButton = { TextButton({ Repo.rename(b.id, text); renaming = null }) { Text("保存") } },
             dismissButton = { TextButton({ renaming = null }) { Text("やめる") } },
+        )
+    }
+    leveling?.let { b ->
+        var value by remember(b.id) { mutableStateOf(Level.step50(Level.bookLevel(b).takeIf { it > 0 } ?: 500).toFloat()) }
+        AlertDialog(
+            onDismissRequest = { leveling = null },
+            title = { Text("「${b.title}」のレベル") },
+            text = {
+                Column {
+                    Text(
+                        "自動の判定: " + (if (b.level > 0) "TOEIC ${Level.step50(b.level)}点相当" else "計算中") +
+                            "\n本のレベル（YLやシリーズの目安）が分かっていれば、ここで直せます。",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("TOEIC ${value.toInt()}点相当", style = MaterialTheme.typography.titleLarge)
+                    Slider(value = value, onValueChange = { value = (it / 50).toInt() * 50f }, valueRange = 200f..990f, steps = 14)
+                }
+            },
+            confirmButton = { TextButton({ Repo.setManualLevel(b.id, value.toInt()); leveling = null }) { Text("設定") } },
+            dismissButton = {
+                Row {
+                    if (b.levelManual > 0) TextButton({ Repo.setManualLevel(b.id, 0); leveling = null }) { Text("自動に戻す") }
+                    TextButton({ leveling = null }) { Text("やめる") }
+                }
+            },
         )
     }
     listening?.let { b ->
@@ -186,7 +219,10 @@ private fun TodayHeader() {
 }
 
 @Composable
-private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onListen: () -> Unit) {
+private fun BookRow(
+    b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onListen: () -> Unit,
+    est: Estimate?, onSetLevel: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
@@ -203,6 +239,18 @@ private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete:
                         (if (b.finishCount > 0) " ・ ${b.finishCount}回読了" else "") +
                         (if (b.lookups > 0) " ・ 辞書${b.lookups}回" else ""),
                     style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            // レベルと、今の推定実力に対してどうか・実際の読み方の判定
+            val lv = Level.bookLevel(b)
+            if (lv > 0) {
+                val fit = Level.fit(b)
+                Text(
+                    "TOEIC ${Level.step50(lv)}点相当" + (if (b.levelManual > 0) "（手動）" else "") +
+                        (Level.suitability(b, est)?.let { " ・ $it" } ?: "") +
+                        (fit?.let { " ・ 読み方: ${it.label}" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
             if (b.status == BookStatus.READING) {
@@ -223,6 +271,7 @@ private fun BookRow(b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete:
                     DropdownMenuItem({ Text("もう一度読む") }, { Repo.reread(b.id); menu = false })
                 if (b.status != BookStatus.UNREAD)
                     DropdownMenuItem({ Text("未読に戻す") }, { Repo.setStatus(b.id, BookStatus.UNREAD); menu = false })
+                DropdownMenuItem({ Text("レベルを設定") }, { onSetLevel(); menu = false })
                 DropdownMenuItem({ Text("タイトルを変更") }, { onRename(); menu = false })
                 DropdownMenuItem({ Text("削除") }, { onDelete(); menu = false })
             }
