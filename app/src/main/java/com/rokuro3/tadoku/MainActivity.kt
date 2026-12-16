@@ -131,9 +131,16 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                     if (!text.isNullOrBlank()) {
-                        val title = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-                            ?: text.lineSequence().first { it.isNotBlank() }.take(40)
-                        openRequest = Repo.addBook(title, text).id
+                        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                        val lines = text.trim().lines()
+                        val first = lines.first().trim().trim('#', '*', ' ')
+                        // 1行目が短いならタイトルとみなし、本文からは外す（AIに作ってもらった英文用）
+                        val (title, body) = when {
+                            subject != null -> subject to text
+                            first.length <= 80 && lines.size > 2 -> first to lines.drop(1).joinToString("\n").trim()
+                            else -> first.take(40) to text
+                        }
+                        openRequest = Repo.addBook(title, body).id
                     }
                 }
             }

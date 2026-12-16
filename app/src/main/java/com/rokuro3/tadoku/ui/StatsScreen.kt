@@ -32,6 +32,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.NextText
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import com.rokuro3.tadoku.data.Level
 import com.rokuro3.tadoku.data.Fit
 import com.rokuro3.tadoku.data.Sync
@@ -77,6 +82,8 @@ fun StatsScreen(modifier: Modifier) {
 
         Spacer(Modifier.height(24.dp))
         LevelSection()
+        Spacer(Modifier.height(16.dp))
+        NextTextCard()
 
         // 100万語までの道のり（多読でよく使われる目安）
         Spacer(Modifier.height(24.dp))
@@ -329,5 +336,68 @@ private fun LevelSection() {
                 "中断＝読みかけのまま2週間以上",
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+/** 次に作ってもらう英文のおすすめ構成と、Claude への依頼文 */
+@Composable
+private fun NextTextCard() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("nexttext", Context.MODE_PRIVATE) }
+    var topic by remember { mutableStateOf(prefs.getString("topic", "") ?: "") }
+    val plan = NextText.plan()
+
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)
+    ) {
+        Text("次に読む英文をつくる", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "TOEIC ${plan.level}点相当 ・ 約${plan.words}語 ・ 上位${"%,d".format(plan.vocabRank)}語 ・ 1文${plan.sentenceLen}語前後",
+            style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+        )
+        Text(plan.reason, style = MaterialTheme.typography.bodySmall)
+        if (plan.reviewWords.isNotEmpty()) {
+            Text("復習で混ぜる単語：${plan.reviewWords.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            topic,
+            { topic = it; prefs.edit().putString("topic", it).apply() },
+            label = { Text("内容の希望（空なら物語や日常の場面）") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ sendToAi(context, NextText.prompt(plan, topic), CLAUDE_PACKAGE) }) { Text("Claudeで作る") }
+            OutlinedButton({
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("prompt", NextText.prompt(plan, topic)))
+                Toast.makeText(context, "依頼文をコピーしました", Toast.LENGTH_SHORT).show()
+            }) { Text("依頼文をコピー") }
+        }
+        Text(
+            "できた英文は、Claudeの回答を長押し→共有→「多読リーダー」で本棚に入ります。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+private const val CLAUDE_PACKAGE = "com.anthropic.claude"
+
+private fun sendToAi(context: Context, text: String, pkg: String) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    try {
+        context.startActivity(Intent(send).setPackage(pkg))
+    } catch (e: Exception) {
+        try {
+            context.startActivity(Intent.createChooser(send, "AIアプリで作る"))
+        } catch (e2: Exception) {
+            Toast.makeText(context, "送れるアプリがありません", Toast.LENGTH_SHORT).show()
+        }
     }
 }
