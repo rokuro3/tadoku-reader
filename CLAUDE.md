@@ -1,0 +1,8 @@
+# tadoku-reader
+
+英語多読用の Android アプリ（Kotlin + Jetpack Compose）。概要は README.md。
+
+- ビルドは GitHub Actions（`.github/workflows/build.yml`）。main に push すると Releases の `latest` に APK が置かれる。手元に Android SDK は不要
+- ビルドが失敗したら、ジョブの注釈（annotations）にコンパイルエラーが出る
+- 次に読む英文を作るときは `.claude/skills/tadoku-next-text/SKILL.md` と `docs/next-text.md` に従う
+- 本の難しさの計算は `app/.../data/Level.kt` と `tools/text_level.py` で同じにしておく（片方を変えたらもう片方も）

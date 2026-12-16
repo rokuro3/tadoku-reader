@@ -57,4 +57,13 @@ object TextUtil {
         while (e < text.length && (text[e] == '"' || text[e] == '”' || text[e] == '\'' || text[e] == '’')) e++
         return text.substring(s, e).trim()
     }
+
+    /** 1行目が短ければタイトルとみなして分ける（AIに作ってもらった英文用） */
+    fun splitTitle(text: String, fallback: String): Pair<String, String> {
+        val lines = text.trim().lines()
+        val first = lines.firstOrNull()?.trim()?.trim('#', '*', ' ') ?: ""
+        return if (first.isNotEmpty() && first.length <= 80 && lines.size > 2)
+            first to lines.drop(1).joinToString("\n").trim()
+        else fallback to text
+    }
 }
