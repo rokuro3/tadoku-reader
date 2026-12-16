@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.feelingLabel
 import com.rokuro3.tadoku.data.NextText
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -314,7 +315,8 @@ private fun LevelSection() {
                     Text(
                         "TOEIC ${Level.step50(Level.bookLevel(b))}相当" +
                             (Level.wpm(b)?.let { " ・ 毎分${it}語" } ?: "") +
-                            " ・ 辞書 %.1f回/千語".format(Level.lookupsPer1000(b)),
+                            " ・ 辞書 %.1f回/千語".format(Level.lookupsPer1000(b)) +
+                            (feelingLabel(b.feeling)?.let { " ・ 感想: $it" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -332,7 +334,7 @@ private fun LevelSection() {
             }
         }
         Text(
-            "判定の基準：スムーズ＝毎分150語以上かつ辞書が千語に3回以下／難しい＝毎分90語未満か辞書が千語に10回超／" +
+            "感想を記録した本は感想を優先します。数字での判定の基準：スムーズ＝毎分150語以上かつ辞書が千語に3回以下／難しい＝毎分90語未満か辞書が千語に10回超／" +
                 "中断＝読みかけのまま2週間以上",
             style = MaterialTheme.typography.bodySmall,
         )

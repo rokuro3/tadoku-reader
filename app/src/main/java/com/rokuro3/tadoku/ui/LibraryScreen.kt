@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.feelingLabel
 import com.rokuro3.tadoku.data.Level
 import com.rokuro3.tadoku.data.Estimate
 import androidx.compose.material3.Slider
@@ -71,6 +72,7 @@ fun LibraryScreen(
     var deleting by remember { mutableStateOf<Book?>(null) }
     var listening by remember { mutableStateOf<Book?>(null) }
     var leveling by remember { mutableStateOf<Book?>(null) }
+    var feelingFor by remember { mutableStateOf<Book?>(null) }
     val est = Level.estimate(Repo.books)
 
     Box(modifier.fillMaxSize()) {
@@ -106,6 +108,7 @@ fun LibraryScreen(
                     onListen = { listening = b },
                     est = est,
                     onSetLevel = { leveling = b },
+                    onFeeling = { feelingFor = b },
                 )
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             }
@@ -127,6 +130,24 @@ fun LibraryScreen(
             text = { OutlinedTextField(text, { text = it }, singleLine = true) },
             confirmButton = { TextButton({ Repo.rename(b.id, text); renaming = null }) { Text("保存") } },
             dismissButton = { TextButton({ renaming = null }) { Text("やめる") } },
+        )
+    }
+    feelingFor?.let { b0 ->
+        val b = Repo.book(b0.id) ?: b0
+        AlertDialog(
+            onDismissRequest = { feelingFor = null },
+            title = { Text("「${b.title}」の感想") },
+            text = {
+                Column {
+                    Text("読んでみてどうでしたか？次のおすすめレベルに反映します。", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(12.dp))
+                    FeelingButtons(b.feeling) { Repo.setFeeling(b.id, it) }
+                }
+            },
+            confirmButton = { TextButton({ feelingFor = null }) { Text("閉じる") } },
+            dismissButton = {
+                if (b.feeling > 0) TextButton({ Repo.setFeeling(b.id, 0); feelingFor = null }) { Text("消す") }
+            },
         )
     }
     leveling?.let { b ->
@@ -221,7 +242,7 @@ private fun TodayHeader() {
 @Composable
 private fun BookRow(
     b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onListen: () -> Unit,
-    est: Estimate?, onSetLevel: () -> Unit,
+    est: Estimate?, onSetLevel: () -> Unit, onFeeling: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -248,7 +269,8 @@ private fun BookRow(
                 Text(
                     "TOEIC ${Level.step50(lv)}点相当" + (if (b.levelManual > 0) "（手動）" else "") +
                         (Level.suitability(b, est)?.let { " ・ $it" } ?: "") +
-                        (fit?.let { " ・ 読み方: ${it.label}" } ?: ""),
+                        (fit?.let { " ・ 読み方: ${it.label}" } ?: "") +
+                        (feelingLabel(b.feeling)?.let { " ・ 感想: $it" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -271,6 +293,7 @@ private fun BookRow(
                     DropdownMenuItem({ Text("もう一度読む") }, { Repo.reread(b.id); menu = false })
                 if (b.status != BookStatus.UNREAD)
                     DropdownMenuItem({ Text("未読に戻す") }, { Repo.setStatus(b.id, BookStatus.UNREAD); menu = false })
+                DropdownMenuItem({ Text("感想を記録") }, { onFeeling(); menu = false })
                 DropdownMenuItem({ Text("レベルを設定") }, { onSetLevel(); menu = false })
                 DropdownMenuItem({ Text("タイトルを変更") }, { onRename(); menu = false })
                 DropdownMenuItem({ Text("削除") }, { onDelete(); menu = false })
@@ -305,6 +328,16 @@ private fun ListenBar(onListen: (List<Segment>) -> Unit, onShowPlayer: () -> Uni
         }
         if (Speaker.items.isNotEmpty()) {
             OutlinedButton(onShowPlayer) { Text(if (Speaker.playing) "再生中 ▶" else "読み上げ画面") }
+        }
+    }
+}
+
+/** 感想の3択ボタン（選んだものが強調される） */
+@Composable
+fun FeelingButtons(current: Int, onPick: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(1 to "やさしい", 2 to "ちょうどいい", 3 to "難しい").forEach { (v, label) ->
+            FilterChip(selected = current == v, onClick = { onPick(v) }, label = { Text(label) })
         }
     }
 }

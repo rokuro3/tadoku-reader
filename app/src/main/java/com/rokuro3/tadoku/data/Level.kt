@@ -105,14 +105,28 @@ object Level {
         b.status == BookStatus.READING && b.wordsRead >= 200 && b.progress < 0.9f &&
             System.currentTimeMillis() - b.lastReadAt > 14L * 24 * 3600 * 1000
 
-    fun fit(b: Book): Fit? {
-        if (isAbandoned(b)) return Fit.ABANDONED
+    /** 数字（速さと辞書の回数）だけで見た判定 */
+    fun measuredFit(b: Book): Fit? {
         val w = wpm(b) ?: return null
         val lk = lookupsPer1000(b)
         return when {
             w >= 150 && lk <= 3f -> Fit.SMOOTH
             w < 90 || lk > 10f -> Fit.HARD
             else -> Fit.SOME
+        }
+    }
+
+    /**
+     * 読み方の判定。本人の感想があればそれを優先する。
+     * やさしい→スムーズ、難しい→難しい、ちょうどいい→数字がスムーズならスムーズ、それ以外はややつっかえ。
+     */
+    fun fit(b: Book): Fit? {
+        val m = measuredFit(b)
+        return when (b.feeling) {
+            1 -> Fit.SMOOTH
+            3 -> Fit.HARD
+            2 -> if (m == Fit.SMOOTH) Fit.SMOOTH else Fit.SOME
+            else -> if (isAbandoned(b)) Fit.ABANDONED else m
         }
     }
 

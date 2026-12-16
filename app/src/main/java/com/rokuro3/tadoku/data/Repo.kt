@@ -135,6 +135,8 @@ object Repo {
         it.copy(status = BookStatus.READING, wordsRead = 0, position = 0)
     }
 
+    fun setFeeling(id: String, feeling: Int) = update(id) { it.copy(feeling = feeling) }
+
     fun setManualLevel(id: String, level: Int) = update(id) { it.copy(levelManual = level) }
 
     /** レベル未計算の本（以前に追加した本）を計算する。時間がかかるので裏で呼ぶ */
@@ -254,7 +256,7 @@ object Repo {
                     put("lastReadAt", b.lastReadAt); put("finishedOn", b.finishedOn ?: "")
                     put("todayDate", b.todayDate ?: ""); put("todayStart", b.todayStart)
                     put("level", b.level); put("levelManual", b.levelManual)
-                    put("readMillis", b.readMillis); put("timedWords", b.timedWords)
+                    put("readMillis", b.readMillis); put("timedWords", b.timedWords); put("feeling", b.feeling)
                 })
             }
         })
@@ -306,6 +308,7 @@ object Repo {
                         levelManual = o.optInt("levelManual"),
                         readMillis = o.optLong("readMillis"),
                         timedWords = o.optInt("timedWords"),
+                        feeling = o.optInt("feeling"),
                     )
                 )
             }

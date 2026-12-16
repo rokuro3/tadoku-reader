@@ -175,14 +175,14 @@ object Sync {
             appendLine("- reason: ${plan.reason}")
             appendLine()
             appendLine("## 最近の本")
-            appendLine("| タイトル | レベル | 語数 | 状態 | 読み方 | 毎分語数 | 辞書/千語 | 最後に読んだ日 |")
-            appendLine("|---|---:|---:|---|---|---:|---:|---|")
+            appendLine("| タイトル | レベル | 語数 | 状態 | 読み方 | 感想 | 毎分語数 | 辞書/千語 | 最後に読んだ日 |")
+            appendLine("|---|---:|---:|---|---|---|---:|---:|---|")
             Repo.books.sortedByDescending { it.lastReadAt }.take(20).forEach { b ->
                 val last = if (b.lastReadAt > 0)
                     java.time.Instant.ofEpochMilli(b.lastReadAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() else ""
                 appendLine(
                     "| ${b.title.replace("|", "/")} | ${Level.bookLevel(b).takeIf { it > 0 }?.let(Level::step50) ?: ""} | ${b.totalWords} | " +
-                        "${b.status.label} ${(b.progress * 100).toInt()}% | ${Level.fit(b)?.label ?: ""} | ${Level.wpm(b) ?: ""} | " +
+                        "${b.status.label} ${(b.progress * 100).toInt()}% | ${Level.fit(b)?.label ?: ""} | ${feelingLabel(b.feeling) ?: ""} | ${Level.wpm(b) ?: ""} | " +
                         "${"%.1f".format(Level.lookupsPer1000(b))} | $last |"
                 )
             }

@@ -25,8 +25,15 @@ object NextText {
             .sortedByDescending { it.lastReadAt }
         val recent = judged.take(2).mapNotNull { Level.fit(it) }
 
+        val lastFeeling = judged.firstOrNull()?.feeling ?: 0
         val (level, reason) = when {
             est == null -> 400 to "まだ判定材料がないので、やさしめから始めます"
+            lastFeeling == 1 ->
+                Level.step50(est.score + 50) to "前の本を「やさしい」と感じたので、推定より50点上げます"
+            lastFeeling == 2 ->
+                Level.step50(est.score) to "前の本が「ちょうどいい」だったので、推定レベルのままにします"
+            lastFeeling == 3 ->
+                Level.step50(est.score - 100) to "前の本を「難しい」と感じたので、推定より100点下げます"
             recent.firstOrNull() == Fit.HARD || recent.firstOrNull() == Fit.ABANDONED ->
                 Level.step50(est.score - 100) to "最近の本が難しめだったので、推定より100点下げます"
             recent.size == 2 && recent.all { it == Fit.SMOOTH } ->

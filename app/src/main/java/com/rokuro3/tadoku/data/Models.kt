@@ -1,5 +1,13 @@
 package com.rokuro3.tadoku.data
 
+/** 感想の表示名 */
+fun feelingLabel(f: Int): String? = when (f) {
+    1 -> "やさしい"
+    2 -> "ちょうどいい"
+    3 -> "難しい"
+    else -> null
+}
+
 enum class BookStatus(val label: String) {
     UNREAD("未読"),
     READING("読書中"),
@@ -32,6 +40,8 @@ data class Book(
     /** 実際に読んでいた時間と、その間に読んだ語数（読む速さの計算用。手を止めていた時間は除く） */
     val readMillis: Long = 0L,
     val timedWords: Int = 0,
+    /** 読んだあとの感想（0=なし 1=やさしい 2=ちょうどいい 3=難しい） */
+    val feeling: Int = 0,
 ) {
     val progress: Float
         get() = if (totalWords == 0) 0f else (wordsRead.toFloat() / totalWords).coerceIn(0f, 1f)

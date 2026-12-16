@@ -102,7 +102,8 @@ fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> U
             .debounce(800)
             .collect { idx ->
                 val i = idx.coerceIn(0, paragraphs.size)
-                Repo.recordProgress(book.id, i.coerceAtMost(paragraphs.size - 1), prefix[i])
+                // スクロールで最後まで来て読了になったときも、感想を聞く
+                if (Repo.recordProgress(book.id, i.coerceAtMost(paragraphs.size - 1), prefix[i])) finishedDialog = true
             }
     }
     DisposableEffect(book.id) {
@@ -204,12 +205,18 @@ fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> U
             onDismissRequest = { finishedDialog = false },
             title = { Text("読了おめでとう！") },
             text = {
-                Text(
-                    "「${live.title}」を読み終えました。\n" +
-                        "今日 %,d 語 ・ 累計 %,d 語 ・ 読了 ${Repo.totalFinished} 冊".format(
-                            Repo.wordsOn(Repo.today()), Repo.totalWords,
-                        )
-                )
+                Column {
+                    Text(
+                        "「${live.title}」を読み終えました。\n" +
+                            "今日 %,d 語 ・ 累計 %,d 語 ・ 読了 ${Repo.totalFinished} 冊".format(
+                                Repo.wordsOn(Repo.today()), Repo.totalWords,
+                            )
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text("読んでみてどうでしたか？", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(8.dp))
+                    FeelingButtons(live.feeling) { Repo.setFeeling(book.id, it) }
+                }
             },
             confirmButton = { TextButton({ finishedDialog = false; onClose() }) { Text("本棚へ") } },
             dismissButton = { TextButton({ finishedDialog = false }) { Text("閉じる") } },
