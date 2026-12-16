@@ -42,7 +42,8 @@ object NextText {
         val review = Repo.vocab.take(6).map { it.word }
 
         return NextPlan(
-            level = level,
+            // 物語は語彙の判定上 300点相当より下には作りにくいので、300点を下限にする
+            level = level.coerceAtLeast(300),
             words = (words + 50) / 100 * 100,
             vocabRank = vocabFor(level),
             sentenceLen = sentenceFor(level),
