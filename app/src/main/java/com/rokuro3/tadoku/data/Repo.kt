@@ -198,14 +198,95 @@ object Repo {
     // ---------- 単語帳 ----------
 
     fun addVocab(word: String, meaning: String, context: String, bookTitle: String) {
-        if (vocab.any { it.word.equals(word, ignoreCase = true) && it.context == context }) return
+        if (allVocab().any { it.word.equals(word, ignoreCase = true) && it.context == context }) return
         vocab.add(0, VocabEntry(UUID.randomUUID().toString(), word, meaning, context, bookTitle, today()))
         save()
     }
 
+    /**
+     * 単語を消す。ほかの端末で登録した単語でも消せるよう、消した単語の ID を覚えておき、
+     * 共有フォルダ経由でほかの端末にも伝える（ほかの端末は自分の単語帳からも消す）。
+     */
     fun deleteVocab(id: String) {
         vocab.removeAll { it.id == id }
+        if (id !in vocabDeleted) vocabDeleted.add(id)
+        while (vocabDeleted.size > MAX_DELETED) vocabDeleted.removeAt(0)
         save()
+    }
+
+    /** ほかの端末で消された単語を、この端末の単語帳からも消す */
+    fun applyRemoteDeletes(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val hit = vocab.filter { it.id in ids }
+        if (hit.isEmpty()) return
+        vocab.removeAll { it.id in ids }
+        hit.forEach { if (it.id !in vocabDeleted) vocabDeleted.add(it.id) }
+        save()
+    }
+
+    // ---------- 全端末の合算 ----------
+
+    /** ほかの端末の本と単語帳（共有フォルダの tadoku-data-<端末ID>.json から読んだもの） */
+    val remote = mutableStateMapOf<String, RemoteData>()
+
+    /** 消した単語の ID（ほかの端末にも伝える） */
+    val vocabDeleted = mutableStateListOf<String>()
+    private const val MAX_DELETED = 2000
+
+    /** 同じ本かどうか：タイトル（大文字小文字・前後の空白は無視）と語数が同じなら同じ本とみなす */
+    private fun bookKey(b: Book) = b.title.trim().lowercase() + "|" + b.totalWords
+
+    /**
+     * 全端末の本をまとめた一覧（記録・推定レベル・おすすめ用。本文は持たない）。
+     * 同じ本が複数の端末にあれば1冊にまとめる：
+     * 読了回数・辞書の回数・読書時間は足し、状態や読んだ所は最後に読んだ端末のもの、
+     * 感想と手で決めたレベルは、最後に読んだ端末で付いているものを使う。
+     */
+    fun allBooks(): List<Book> {
+        if (remote.isEmpty()) return books.toList()
+        val groups = LinkedHashMap<String, MutableList<Book>>()
+        (books.asSequence() + remote.values.asSequence().flatMap { it.books.asSequence() })
+            .forEach { groups.getOrPut(bookKey(it)) { mutableListOf() }.add(it) }
+        return groups.values.map(::mergeBooks)
+    }
+
+    private fun mergeBooks(list: List<Book>): Book {
+        if (list.size == 1) return list[0]
+        val byRecent = list.sortedByDescending { it.lastReadAt }
+        val latest = byRecent.first()
+        return latest.copy(
+            id = list.first().id,   // この端末の本があればその ID
+            finishCount = list.sumOf { it.finishCount },
+            lookups = list.sumOf { it.lookups },
+            readMillis = list.sumOf { it.readMillis },
+            timedWords = list.sumOf { it.timedWords },
+            addedAt = list.minOf { it.addedAt },
+            finishedOn = list.mapNotNull { it.finishedOn }.maxOrNull(),
+            level = list.firstOrNull { it.level > 0 }?.level ?: 0,
+            levelManual = byRecent.firstOrNull { it.levelManual > 0 }?.levelManual ?: 0,
+            feeling = byRecent.firstOrNull { it.feeling != 0 }?.feeling ?: 0,
+        )
+    }
+
+    /** 全端末の単語帳（新しい順）。同じ単語・同じ例文は1つにまとめ、どこかの端末で消したものは出さない */
+    fun allVocab(): List<VocabEntry> {
+        if (remote.isEmpty()) return vocab.toList()
+        val deleted = vocabDeleted.toSet() + remote.values.flatMap { it.vocabDeleted }
+        val seen = HashSet<String>()
+        return (vocab.asSequence() + remote.values.asSequence().flatMap { it.vocab.asSequence() })
+            .filter { it.id !in deleted && seen.add(it.word.lowercase() + "|" + it.context) }
+            .toList()
+            .sortedByDescending { it.date }   // 安定ソートなので同じ日付の中は元の順のまま
+    }
+
+    /** 日付ごとの語数・読了冊数（全端末の合計） */
+    fun allDays(): List<DayLog> {
+        val m = HashMap<String, DayLog>()
+        (logs.values.asSequence() + others.values.asSequence().flatMap { it.days.values.asSequence() }).forEach { d ->
+            val o = m[d.date]
+            m[d.date] = if (o == null) d else o.copy(words = o.words + d.words, booksFinished = o.booksFinished + d.booksFinished)
+        }
+        return m.values.sortedByDescending { it.date }
     }
 
     // ---------- Markdown（Obsidian などに貼る用） ----------
@@ -218,12 +299,12 @@ object Repo {
         appendLine()
         appendLine("| 日付 | 語数 | 読了 |")
         appendLine("|---|---:|---:|")
-        logs.values.sortedByDescending { it.date }.forEach {
+        allDays().forEach {
             appendLine("| ${it.date} | ${it.words} | ${it.booksFinished} |")
         }
         appendLine()
         appendLine("### 本")
-        books.forEach {
+        allBooks().sortedByDescending { it.lastReadAt }.forEach {
             val pct = (it.progress * 100).toInt()
             appendLine("- ${it.title}（${it.totalWords}語）: ${it.status.label} $pct%" +
                 (if (it.finishCount > 1) "・${it.finishCount}回読了" else "") +
@@ -234,7 +315,7 @@ object Repo {
     fun vocabMarkdown(): String = buildString {
         appendLine("## 単語帳")
         appendLine()
-        vocab.forEach {
+        allVocab().forEach {
             appendLine("- **${it.word}** — ${it.meaning}")
             appendLine("  - ${it.context}（${it.bookTitle}, ${it.date}）")
         }
@@ -247,18 +328,7 @@ object Repo {
         root.put("version", 1)
         root.put("dailyGoal", dailyGoal)
         root.put("books", JSONArray().apply {
-            books.forEach { b ->
-                put(JSONObject().apply {
-                    put("id", b.id); put("title", b.title); put("totalWords", b.totalWords)
-                    put("position", b.position); put("wordsRead", b.wordsRead)
-                    put("status", b.status.name); put("finishCount", b.finishCount)
-                    put("lookups", b.lookups); put("addedAt", b.addedAt)
-                    put("lastReadAt", b.lastReadAt); put("finishedOn", b.finishedOn ?: "")
-                    put("todayDate", b.todayDate ?: ""); put("todayStart", b.todayStart)
-                    put("level", b.level); put("levelManual", b.levelManual)
-                    put("readMillis", b.readMillis); put("timedWords", b.timedWords); put("feeling", b.feeling)
-                })
-            }
+            books.forEach { put(bookToJson(it)) }
         })
         root.put("logs", JSONArray().apply {
             logs.values.forEach { l ->
@@ -268,13 +338,9 @@ object Repo {
             }
         })
         root.put("vocab", JSONArray().apply {
-            vocab.forEach { v ->
-                put(JSONObject().apply {
-                    put("id", v.id); put("word", v.word); put("meaning", v.meaning)
-                    put("context", v.context); put("bookTitle", v.bookTitle); put("date", v.date)
-                })
-            }
+            vocab.forEach { put(vocabToJson(it)) }
         })
+        root.put("vocabDeleted", JSONArray().apply { vocabDeleted.forEach { put(it) } })
         // 書きかけで壊れないよう、一時ファイルに書いてから置き換える
         val tmp = File(dir, "state.json.tmp")
         tmp.writeText(root.toString())
@@ -287,31 +353,7 @@ object Repo {
         val root = try { JSONObject(f.readText()) } catch (e: Exception) { return }
         dailyGoal = root.optInt("dailyGoal", 3000)
         root.optJSONArray("books")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                books.add(
-                    Book(
-                        id = o.getString("id"),
-                        title = o.optString("title"),
-                        totalWords = o.optInt("totalWords"),
-                        position = o.optInt("position"),
-                        wordsRead = o.optInt("wordsRead"),
-                        status = runCatching { BookStatus.valueOf(o.optString("status")) }.getOrDefault(BookStatus.UNREAD),
-                        finishCount = o.optInt("finishCount"),
-                        lookups = o.optInt("lookups"),
-                        addedAt = o.optLong("addedAt"),
-                        lastReadAt = o.optLong("lastReadAt"),
-                        finishedOn = o.optString("finishedOn").ifEmpty { null },
-                        todayDate = o.optString("todayDate").ifEmpty { null },
-                        todayStart = o.optInt("todayStart"),
-                        level = o.optInt("level"),
-                        levelManual = o.optInt("levelManual"),
-                        readMillis = o.optLong("readMillis"),
-                        timedWords = o.optInt("timedWords"),
-                        feeling = o.optInt("feeling"),
-                    )
-                )
-            }
+            for (i in 0 until arr.length()) books.add(bookFromJson(arr.getJSONObject(i)))
         }
         root.optJSONArray("logs")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -321,15 +363,54 @@ object Repo {
             }
         }
         root.optJSONArray("vocab")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                vocab.add(
-                    VocabEntry(
-                        o.getString("id"), o.optString("word"), o.optString("meaning"),
-                        o.optString("context"), o.optString("bookTitle"), o.optString("date"),
-                    )
-                )
-            }
+            for (i in 0 until arr.length()) vocab.add(vocabFromJson(arr.getJSONObject(i)))
+        }
+        root.optJSONArray("vocabDeleted")?.let { arr ->
+            for (i in 0 until arr.length()) vocabDeleted.add(arr.optString(i))
         }
     }
+
+    // ---------- JSON（state.json と共有フォルダの tadoku-data-*.json で共通） ----------
+
+    fun bookToJson(b: Book) = JSONObject().apply {
+        put("id", b.id); put("title", b.title); put("totalWords", b.totalWords)
+        put("position", b.position); put("wordsRead", b.wordsRead)
+        put("status", b.status.name); put("finishCount", b.finishCount)
+        put("lookups", b.lookups); put("addedAt", b.addedAt)
+        put("lastReadAt", b.lastReadAt); put("finishedOn", b.finishedOn ?: "")
+        put("todayDate", b.todayDate ?: ""); put("todayStart", b.todayStart)
+        put("level", b.level); put("levelManual", b.levelManual)
+        put("readMillis", b.readMillis); put("timedWords", b.timedWords); put("feeling", b.feeling)
+    }
+
+    fun bookFromJson(o: JSONObject) = Book(
+        id = o.getString("id"),
+        title = o.optString("title"),
+        totalWords = o.optInt("totalWords"),
+        position = o.optInt("position"),
+        wordsRead = o.optInt("wordsRead"),
+        status = runCatching { BookStatus.valueOf(o.optString("status")) }.getOrDefault(BookStatus.UNREAD),
+        finishCount = o.optInt("finishCount"),
+        lookups = o.optInt("lookups"),
+        addedAt = o.optLong("addedAt"),
+        lastReadAt = o.optLong("lastReadAt"),
+        finishedOn = o.optString("finishedOn").ifEmpty { null },
+        todayDate = o.optString("todayDate").ifEmpty { null },
+        todayStart = o.optInt("todayStart"),
+        level = o.optInt("level"),
+        levelManual = o.optInt("levelManual"),
+        readMillis = o.optLong("readMillis"),
+        timedWords = o.optInt("timedWords"),
+        feeling = o.optInt("feeling"),
+    )
+
+    fun vocabToJson(v: VocabEntry) = JSONObject().apply {
+        put("id", v.id); put("word", v.word); put("meaning", v.meaning)
+        put("context", v.context); put("bookTitle", v.bookTitle); put("date", v.date)
+    }
+
+    fun vocabFromJson(o: JSONObject) = VocabEntry(
+        o.getString("id"), o.optString("word"), o.optString("meaning"),
+        o.optString("context"), o.optString("bookTitle"), o.optString("date"),
+    )
 }

@@ -73,7 +73,7 @@ fun LibraryScreen(
     var listening by remember { mutableStateOf<Book?>(null) }
     var leveling by remember { mutableStateOf<Book?>(null) }
     var feelingFor by remember { mutableStateOf<Book?>(null) }
-    val est = Level.estimate(Repo.books)
+    val est = Level.estimate(Repo.allBooks())
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {

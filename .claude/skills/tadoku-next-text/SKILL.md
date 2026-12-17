@@ -11,6 +11,7 @@ description: 多読リーダーの共有フォルダの記録（tadoku-profile-*
    中に `tadoku-profile-*.md` と `tadoku-log-*.txt` がある。
 2. `tadoku-profile-*.md` をすべて読み、「更新:」が一番新しいものの
    「次の英文のおすすめ構成」（level / words / vocab_rank / sentence_len / review_words）を使う。
+   「範囲: 全端末…」の行があるプロフィールは全端末の記録をまとめたものなので、それ1つで足りる。
    本人の希望（内容・長さ・難しさ）があればそちらを優先する。
 3. 英文を書く：大人が楽しめる内容で、「最近の本」とかぶらないもの。
    review_words は自然に入れる。日本語訳・解説・単語リストは書かない。

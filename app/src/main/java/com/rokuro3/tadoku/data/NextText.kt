@@ -20,8 +20,10 @@ data class NextPlan(
 object NextText {
 
     fun plan(): NextPlan {
-        val est = Level.estimate(Repo.books)
-        val judged = Repo.books.filter { Level.fit(it) != null && Level.bookLevel(it) > 0 }
+        // 全端末の本で判断する
+        val books = Repo.allBooks()
+        val est = Level.estimate(books)
+        val judged = books.filter { Level.fit(it) != null && Level.bookLevel(it) > 0 }
             .sortedByDescending { it.lastReadAt }
         val recent = judged.take(2).mapNotNull { Level.fit(it) }
 
@@ -46,7 +48,7 @@ object NextText {
         val daily = (0..13).map { Repo.wordsOn(today.minusDays(it.toLong()).toString()) }.filter { it > 0 }.sorted()
         val words = if (daily.isEmpty()) 600 else daily[daily.size / 2].coerceIn(300, 3000)
 
-        val review = Repo.vocab.take(6).map { it.word }
+        val review = Repo.allVocab().take(6).map { it.word }
 
         return NextPlan(
             // 物語は語彙の判定上 300点相当より下には作りにくいので、300点を下限にする

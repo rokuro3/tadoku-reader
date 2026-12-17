@@ -39,26 +39,27 @@ fun VocabScreen(modifier: Modifier) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    val shown = Repo.vocab.filter {
+    val all = Repo.allVocab()   // 全端末の単語帳
+    val shown = all.filter {
         query.isBlank() || it.word.contains(query, true) || it.meaning.contains(query) || it.bookTitle.contains(query, true)
     }
 
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "単語帳 ${Repo.vocab.size}", style = MaterialTheme.typography.headlineSmall,
+                "単語帳 ${all.size}", style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
             )
             TextButton({
                 clipboard.setText(AnnotatedString(Repo.vocabMarkdown()))
                 Toast.makeText(context, "Markdownでコピーしました", Toast.LENGTH_SHORT).show()
-            }, enabled = Repo.vocab.isNotEmpty()) { Text("Markdownでコピー") }
+            }, enabled = all.isNotEmpty()) { Text("Markdownでコピー") }
         }
         OutlinedTextField(
             query, { query = it }, singleLine = true, placeholder = { Text("検索") },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         )
-        if (Repo.vocab.isEmpty()) {
+        if (all.isEmpty()) {
             Text(
                 "読書中に単語をタップして「単語帳に追加」すると、ここに例文つきで貯まります。",
                 Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,

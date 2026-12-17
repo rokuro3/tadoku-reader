@@ -9,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.documentfile.provider.DocumentFile
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,14 +27,29 @@ data class RemoteLog(
     val days: Map<String, DayLog>,
 )
 
+/** ほかの端末の本と単語帳（共有フォルダの tadoku-data-<端末ID>.json から読んだもの） */
+data class RemoteData(
+    val id: String,
+    val name: String,
+    val updated: String,
+    val books: List<Book>,
+    val vocab: List<VocabEntry>,
+    val vocabDeleted: Set<String>,
+)
+
 /**
  * 端末間の共有。
  * Syncthing などで同期しているフォルダに、端末ごとに1つのテキストファイル
  * （tadoku-log-<端末ID>.txt）を書き出し、ほかの端末のファイルを読み込んで合計する。
  * 端末ごとにファイルを分けるので、同時に書いても競合しない。
+ *
+ * 本ごとの読書記録と単語帳は tadoku-data-<端末ID>.json に書き出し、ほかの端末の分を読み込んで
+ * 読み終えた本・推定レベル・おすすめ・単語帳を全端末分でまとめる（本文は共有しない）。
+ * 古い版のアプリはこのファイルを読まないので、混ざっていても問題ない。
  */
 object Sync {
     private const val PREFIX = "tadoku-log-"
+    private const val DATA_PREFIX = "tadoku-data-"
     private lateinit var appContext: Context
     private val prefs get() = appContext.getSharedPreferences("sync", Context.MODE_PRIVATE)
 
@@ -92,6 +109,7 @@ object Sync {
         folder = null
         prefs.edit().remove("folder").apply()
         Repo.others.clear()
+        Repo.remote.clear()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -110,9 +128,12 @@ object Sync {
             val dir = DocumentFile.fromTreeUri(appContext, uri)
                 ?: throw IllegalStateException("フォルダを開けません")
             if (!dir.canWrite()) throw IllegalStateException("フォルダに書き込めません。選び直してください")
-            writeOwn(dir)
-            writeProfile(dir)
+            // 先に読み込んで、ほかの端末で消した単語を反映してから書き出す
             readOthers(dir)
+            readOtherData(dir)
+            writeOwn(dir)
+            writeOwnData(dir)
+            writeProfile(dir)
             importInbox(dir)
             lastSync = LocalDateTime.now().format(DateTimeFormatter.ofPattern("M/d HH:mm"))
             prefs.edit().putString("lastSync", lastSync).apply()
@@ -155,12 +176,14 @@ object Sync {
     private fun writeProfile(dir: DocumentFile) {
         val name = "tadoku-profile-$deviceId.md"
         val file = dir.findFile(name) ?: dir.createFile("text/markdown", name) ?: return
-        val est = Level.estimate(Repo.books)
+        val allBooks = Repo.allBooks()
+        val est = Level.estimate(allBooks)
         val plan = NextText.plan()
         val text = buildString {
             appendLine("# 多読プロフィール（$deviceName）")
             appendLine()
             appendLine("更新: ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}")
+            appendLine("範囲: 全端末（${(listOf(deviceName) + Repo.remote.values.map { it.name }).joinToString("、")}）の記録をまとめたもの")
             appendLine()
             appendLine("## 推定レベル")
             appendLine(if (est == null) "- まだ判定なし" else "- TOEIC ${Level.step50(est.score)} 点前後（根拠 ${est.books} 冊、±100点ほどの目安）")
@@ -177,7 +200,7 @@ object Sync {
             appendLine("## 最近の本")
             appendLine("| タイトル | レベル | 語数 | 状態 | 読み方 | 感想 | 毎分語数 | 辞書/千語 | 最後に読んだ日 |")
             appendLine("|---|---:|---:|---|---|---|---:|---:|---|")
-            Repo.books.sortedByDescending { it.lastReadAt }.take(20).forEach { b ->
+            allBooks.sortedByDescending { it.lastReadAt }.take(20).forEach { b ->
                 val last = if (b.lastReadAt > 0)
                     java.time.Instant.ofEpochMilli(b.lastReadAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() else ""
                 appendLine(
@@ -188,7 +211,7 @@ object Sync {
             }
             appendLine()
             appendLine("## 単語帳（新しい順、最大50語）")
-            Repo.vocab.take(50).forEach { appendLine("- ${it.word} — ${it.meaning}") }
+            Repo.allVocab().take(50).forEach { appendLine("- ${it.word} — ${it.meaning}") }
         }
         appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(text.toByteArray()) }
     }
@@ -247,5 +270,47 @@ object Sync {
         }
         Repo.others.keys.filter { it !in found }.forEach { Repo.others.remove(it) }
         Repo.others.putAll(found)
+    }
+
+    private fun writeOwnData(dir: DocumentFile) {
+        val name = "$DATA_PREFIX$deviceId.json"
+        val file = dir.findFile(name) ?: dir.createFile("application/json", name) ?: return
+        val root = JSONObject().apply {
+            put("version", 1)
+            put("deviceId", deviceId)
+            put("deviceName", deviceName)
+            put("updated", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
+            put("books", JSONArray().apply { Repo.books.toList().forEach { put(Repo.bookToJson(it)) } })
+            put("vocab", JSONArray().apply { Repo.vocab.toList().forEach { put(Repo.vocabToJson(it)) } })
+            put("vocabDeleted", JSONArray().apply { Repo.vocabDeleted.toList().forEach { put(it) } })
+        }
+        appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(root.toString(1).toByteArray()) }
+    }
+
+    private fun readOtherData(dir: DocumentFile) {
+        val found = mutableMapOf<String, RemoteData>()
+        dir.listFiles().forEach { f ->
+            val n = f.name ?: return@forEach
+            if (!n.startsWith(DATA_PREFIX) || !n.endsWith(".json") || n.contains("sync-conflict")) return@forEach
+            val id = n.removePrefix(DATA_PREFIX).removeSuffix(".json")
+            if (id == deviceId) return@forEach
+            val data = runCatching {
+                val text = appContext.contentResolver.openInputStream(f.uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    ?: return@forEach
+                val o = JSONObject(text)
+                val books = o.optJSONArray("books")?.let { a -> (0 until a.length()).map { Repo.bookFromJson(a.getJSONObject(it)) } } ?: emptyList()
+                val vocab = o.optJSONArray("vocab")?.let { a -> (0 until a.length()).map { Repo.vocabFromJson(a.getJSONObject(it)) } } ?: emptyList()
+                val deleted = o.optJSONArray("vocabDeleted")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet()
+                RemoteData(id, o.optString("deviceName", id), o.optString("updated"), books, vocab, deleted)
+            }.getOrNull() ?: return@forEach   // 同期の途中などで壊れていたら、今回は前の分を使う
+            found[id] = data
+        }
+        // 読めなかった端末は前回の分を残す（ファイル自体がなくなった端末だけ消す）
+        val present = dir.listFiles().mapNotNull { it.name }
+            .filter { it.startsWith(DATA_PREFIX) && it.endsWith(".json") && !it.contains("sync-conflict") }
+            .map { it.removePrefix(DATA_PREFIX).removeSuffix(".json") }.toSet()
+        Repo.remote.keys.filter { it !in present }.forEach { Repo.remote.remove(it) }
+        Repo.remote.putAll(found)
+        Repo.applyRemoteDeletes(found.values.flatMap { it.vocabDeleted }.toSet())
     }
 }

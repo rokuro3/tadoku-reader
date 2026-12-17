@@ -142,9 +142,9 @@ fun StatsScreen(modifier: Modifier) {
 
         // 読み終えた本
         Spacer(Modifier.height(24.dp))
-        Text("読み終えた本", style = MaterialTheme.typography.titleMedium)
+        Text("読み終えた本（全端末）", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))
-        val finished = Repo.books.filter { it.finishCount > 0 }.sortedByDescending { it.finishedOn ?: "" }
+        val finished = Repo.allBooks().filter { it.finishCount > 0 }.sortedByDescending { it.finishedOn ?: "" }
         if (finished.isEmpty()) Text("まだありません。最初の1冊を読み切りましょう。", style = MaterialTheme.typography.bodyMedium)
         finished.forEach { b ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -276,13 +276,14 @@ private fun DeviceRow(name: String, total: Int, today: Int, updated: String) {
 /** 読み方から推定したレベル */
 @Composable
 private fun LevelSection() {
-    val est = Level.estimate(Repo.books)
+    val books = Repo.allBooks()
+    val est = Level.estimate(books)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.primary).padding(16.dp)
     ) {
         val on = MaterialTheme.colorScheme.onPrimary
-        Text("推定レベル（読み方から）", color = on, style = MaterialTheme.typography.labelLarge)
+        Text(if (Repo.remote.isEmpty()) "推定レベル（読み方から）" else "推定レベル（読み方から・全端末）", color = on, style = MaterialTheme.typography.labelLarge)
         if (est == null) {
             Text(
                 "まだ判定できません。どれか1冊を300語以上読むと、読む速さと辞書の回数から推定を始めます。",
@@ -303,7 +304,7 @@ private fun LevelSection() {
     }
 
     // 本ごとの内訳
-    val judged = Repo.books.filter { Level.fit(it) != null && Level.bookLevel(it) > 0 }
+    val judged = books.filter { Level.fit(it) != null && Level.bookLevel(it) > 0 }
         .sortedByDescending { Level.bookLevel(it) }
     if (judged.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
