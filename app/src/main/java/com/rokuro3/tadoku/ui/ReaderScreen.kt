@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -54,7 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +70,8 @@ import com.rokuro3.tadoku.Segment
 import com.rokuro3.tadoku.Translator
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
+import com.rokuro3.tadoku.data.Dictionary
+import com.rokuro3.tadoku.data.EjDict
 import com.rokuro3.tadoku.data.Repo
 import com.rokuro3.tadoku.data.Sync
 import com.rokuro3.tadoku.data.TextUtil
@@ -93,6 +101,9 @@ fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> U
     )
     var lookup by remember { mutableStateOf<Lookup?>(null) }
     var finishedDialog by remember { mutableStateOf(false) }
+
+    // 単語をタップしたらすぐ引けるよう、英和辞書を先に読み込んでおく
+    LaunchedEffect(Unit) { Dictionary.preload() }
 
     // スクロールして通り過ぎた段落の分だけ「読んだ」と記録する
     LaunchedEffect(book.id) {
@@ -254,12 +265,25 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
     var wordJa by remember(lk) { mutableStateOf<String?>(null) }
     var sentenceJa by remember(lk) { mutableStateOf<String?>(null) }
     var wantSentence by remember(lk) { mutableStateOf(lk.word == null) }
+    // 単語は英和辞典で引く。辞書に無いときだけ機械翻訳
+    var dict by remember(lk) { mutableStateOf<EjDict.Result?>(null) }
+    var dictDone by remember(lk) { mutableStateOf(lk.word == null) }
+    var wantWordMt by remember(lk) { mutableStateOf(false) }
+    var showAll by remember(lk) { mutableStateOf(false) }
     var error by remember(lk) { mutableStateOf<String?>(null) }
     var saved by remember(lk) { mutableStateOf(false) }
     val context = LocalContext.current
 
     LaunchedEffect(lk) {
         if (lk.word != null) {
+            val r = runCatching { Dictionary.lookup(lk.word) }.getOrNull()
+            dict = r
+            dictDone = true
+            if (r == null) wantWordMt = true
+        }
+    }
+    LaunchedEffect(lk, wantWordMt) {
+        if (lk.word != null && wantWordMt && wordJa == null) {
             try { wordJa = Translator.translate(lk.word) } catch (e: Exception) { error = e.message }
         }
     }
@@ -268,9 +292,14 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             try { sentenceJa = Translator.translate(lk.sentence) } catch (e: Exception) { error = e.message }
         }
     }
+    // 単語帳に入れる訳：辞書の最初のいくつかの意味（無ければ機械翻訳）
+    val meaning = dict?.let { EjDict.shortMeaning(it) } ?: wordJa
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
-        if (!Translator.modelReady && error == null) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp).padding(bottom = 32.dp)
+    ) {
+        if ((wantWordMt || wantSentence) && !Translator.modelReady && error == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.height(16.dp).padding(end = 8.dp), strokeWidth = 2.dp)
                 Text("翻訳モデルを準備中（初回のみ約30MBをダウンロード）", style = MaterialTheme.typography.bodySmall)
@@ -282,8 +311,44 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             Column {
                 if (lk.word != null) {
                     Text(lk.word, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(wordJa ?: "…", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    val d = dict
+                    if (d != null) {
+                        d.base?.let {
+                            Text("もとの形: $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        var hidden = 0
+                        d.entries.forEachIndexed { i, e ->
+                            val limit = if (showAll) Int.MAX_VALUE else if (i == 0) 5 else 3
+                            Spacer(Modifier.height(if (i == 0) 4.dp else 12.dp))
+                            // 2つ目からは見出し（went → go など）も出す
+                            if (i > 0 || !e.headword.equals(lk.word, ignoreCase = true)) {
+                                Text(e.headword, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            e.pron?.let {
+                                Text("［$it］", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            e.senses.take(limit).forEachIndexed { n, s ->
+                                Text(
+                                    senseText(if (e.senses.size > 1) "${n + 1}. $s" else s),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            hidden += (e.senses.size - limit).coerceAtLeast(0)
+                        }
+                        if (hidden > 0) {
+                            TextButton({ showAll = true }) { Text("ほかの意味も見る（${hidden}件）") }
+                        }
+                        Text("英和辞書: EJDict-hand", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (!dictDone) {
+                        Text("…", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (wantWordMt) {
+                        Spacer(Modifier.height(8.dp))
+                        if (d != null) Text("機械翻訳", style = MaterialTheme.typography.labelMedium)
+                        Text(wordJa ?: "…", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    }
                     Spacer(Modifier.height(16.dp))
                 }
                 Text(lk.sentence, style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Serif)
@@ -316,16 +381,31 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!wantSentence) OutlinedButton({ wantSentence = true }) { Text("文を訳す") }
+            if (lk.word != null && dict != null && !wantWordMt) {
+                OutlinedButton({ wantWordMt = true }) { Text("機械翻訳も見る") }
+            }
             if (lk.word != null) {
                 Button(
-                    enabled = wordJa != null && !saved,
+                    enabled = meaning != null && !saved,
                     onClick = {
-                        Repo.addVocab(lk.word, wordJa ?: "", lk.sentence, bookTitle)
+                        Repo.addVocab(lk.word, meaning ?: "", lk.sentence, bookTitle)
                         saved = true
                     },
                 ) { Text(if (saved) "追加しました" else "単語帳に追加") }
             }
             TextButton(onDone) { Text("閉じる") }
+        }
+    }
+}
+
+/** 辞書の意味。『』（大事な意味の印）は太字にして記号は外す */
+private fun senseText(s: String): AnnotatedString = buildAnnotatedString {
+    var bold = false
+    for (c in s) {
+        when (c) {
+            '『' -> bold = true
+            '』' -> bold = false
+            else -> if (bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(c) } else append(c)
         }
     }
 }

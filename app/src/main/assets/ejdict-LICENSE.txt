@@ -1,0 +1,3 @@
+ejdict.txt は EJDict-hand（https://github.com/kujirahand/EJDict）の src/*.txt を結合したものです。
+パブリックドメイン（CC0 1.0 Universal）。
+取得したコミット: 40e7c642b89b9331e5fda2d3727b93f8e68df85c

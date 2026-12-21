@@ -35,6 +35,9 @@ object Level {
 
     private fun rankOf(w: String): Int = ranks[w] ?: ranks[w.substringBefore('\'')] ?: UNKNOWN
 
+    /** 単語の頻度順位（小さいほどよく使われる。知らない語は 40000） */
+    fun rank(w: String): Int = ranks[w] ?: UNKNOWN
+
     // 「異なり語の85%がわかるのに必要な語彙の順位」→ TOEIC相当の点数
     private val table = listOf(
         1000 to 300, 2000 to 400, 3000 to 500, 4500 to 600,
