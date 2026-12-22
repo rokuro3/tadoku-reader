@@ -1,5 +1,6 @@
 package com.rokuro3.tadoku.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -264,7 +265,8 @@ private fun Paragraph(text: String, fontSize: Float, onTap: (Int) -> Unit, onLon
 private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
     var wordJa by remember(lk) { mutableStateOf<String?>(null) }
     var sentenceJa by remember(lk) { mutableStateOf<String?>(null) }
-    var wantSentence by remember(lk) { mutableStateOf(lk.word == null) }
+    // 文の訳は Google 翻訳アプリで出す。アプリが無いときだけ端末内の機械翻訳をここに出す
+    var wantSentence by remember(lk) { mutableStateOf(false) }
     // 単語は英和辞典で引く。辞書に無いときだけ機械翻訳
     var dict by remember(lk) { mutableStateOf<EjDict.Result?>(null) }
     var dictDone by remember(lk) { mutableStateOf(lk.word == null) }
@@ -273,8 +275,13 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
     var error by remember(lk) { mutableStateOf<String?>(null) }
     var saved by remember(lk) { mutableStateOf(false) }
     val context = LocalContext.current
+    val translateSentence = {
+        if (!openGoogleTranslate(context, lk.sentence)) wantSentence = true
+    }
 
     LaunchedEffect(lk) {
+        // 長押し（文だけ）のときは、すぐ Google 翻訳の小さな画面を開く
+        if (lk.word == null) translateSentence()
         if (lk.word != null) {
             val r = runCatching { Dictionary.lookup(lk.word) }.getOrNull()
             dict = r
@@ -380,7 +387,7 @@ private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!wantSentence) OutlinedButton({ wantSentence = true }) { Text("文を訳す") }
+            OutlinedButton({ translateSentence() }) { Text(if (lk.word == null) "Google翻訳をもう一度" else "文をGoogle翻訳") }
             if (lk.word != null && dict != null && !wantWordMt) {
                 OutlinedButton({ wantWordMt = true }) { Text("機械翻訳も見る") }
             }
@@ -417,6 +424,29 @@ private fun copy(context: Context, text: String) {
 }
 
 private const val GEMINI_PACKAGE = "com.google.android.apps.bard"
+private const val GOOGLE_TRANSLATE_PACKAGE = "com.google.android.apps.translate"
+
+/**
+ * Google 翻訳アプリの小さな翻訳画面（タップして翻訳と同じもの）で文を訳す。
+ * アプリが入っていなければ false を返す（呼び出し側で端末内の機械翻訳に切り替える）。
+ */
+private fun openGoogleTranslate(context: Context, text: String): Boolean {
+    val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_PROCESS_TEXT, text)
+        putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        setPackage(GOOGLE_TRANSLATE_PACKAGE)
+    }
+    return try {
+        context.startActivity(intent)
+        true
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "Google翻訳アプリが見つからないので、アプリ内の翻訳を出します", Toast.LENGTH_SHORT).show()
+        false
+    } catch (e: SecurityException) {
+        false
+    }
+}
 
 /**
  * 質問文をつけてAIアプリに送る。
@@ -424,11 +454,8 @@ private const val GEMINI_PACKAGE = "com.google.android.apps.bard"
  * Gemini が無いときや gemini=false のときは共有メニューから選ぶ。
  */
 private fun askAi(context: Context, lk: Lookup, gemini: Boolean) {
-    val prompt = if (lk.word != null) {
-        "次の英文の中で「${lk.word}」はどういう意味ですか？文脈に合わせて日本語で簡単に説明し、英文全体の自然な日本語訳もつけてください。\n\n英文: ${lk.sentence}"
-    } else {
-        "次の英文を自然な日本語に訳して、わかりにくい語句があれば簡単に説明してください。\n\n英文: ${lk.sentence}"
-    }
+    // 単語をタップしたときも、文全体を聞く（AIに聞きたいのはたいてい文の意味）
+    val prompt = "次の英文を自然な日本語に訳して、文の組み立てやわかりにくい語句を簡単に説明してください。\n\n英文: ${lk.sentence}"
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, prompt)
