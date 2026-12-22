@@ -128,7 +128,7 @@ object Sync {
             val dir = DocumentFile.fromTreeUri(appContext, uri)
                 ?: throw IllegalStateException("フォルダを開けません")
             if (!dir.canWrite()) throw IllegalStateException("フォルダに書き込めません。選び直してください")
-            // 先に読み込んで、ほかの端末で消した単語を反映してから書き出す
+            // 先に読み込んで、ほかの端末で消した単語・変えた既読未読を反映してから書き出す
             readOthers(dir)
             readOtherData(dir)
             writeOwn(dir)
@@ -336,5 +336,6 @@ object Sync {
         Repo.remote.keys.filter { it !in present }.forEach { Repo.remote.remove(it) }
         Repo.remote.putAll(found)
         Repo.applyRemoteDeletes(found.values.flatMap { it.vocabDeleted }.toSet())
+        Repo.applyRemoteStates()
     }
 }

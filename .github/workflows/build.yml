@@ -67,14 +67,17 @@ jobs:
           # 以前の固定タグ "latest" のリリースは、版が見分けられないのでもう使わない。残っていれば消す
           gh release delete latest --yes --cleanup-tag || true
 
-      # main 以外のブランチは、試す用の "preview" リリース（プレリリース）に置く。latest は変えない
+      # main 以外のブランチは、試す用のプレリリースに置く。latest は変えない。
+      # ブランチごとにタグを分ける（preview-<ブランチ名>）ので、試用版をいくつ出しても上書きし合わない
       - name: Publish preview release
         if: github.ref != 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete preview --yes --cleanup-tag || true
-          gh release create preview tadoku-reader.apk --prerelease \
+          B="${GITHUB_REF_NAME#claude/}"
+          TAG="preview-${B//\//-}"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" tadoku-reader.apk --prerelease \
             --title "試用版 ${{ github.ref_name }} (build ${{ github.run_number }})" \
             --notes "ブランチ ${{ github.ref_name }} のコミット ${{ github.sha }} から自動ビルドした試用版のAPKです。" \
             --target ${{ github.sha }}

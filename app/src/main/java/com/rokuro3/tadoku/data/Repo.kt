@@ -61,9 +61,15 @@ object Repo {
     private fun update(id: String, f: (Book) -> Book) {
         val i = books.indexOfFirst { it.id == id }
         if (i >= 0) {
-            books[i] = f(books[i])
+            books[i] = stamp(books[i], f(books[i]))
             save()
         }
+    }
+
+    /** 状態か読んだ位置が変わったら、変えた時刻を記録する（ほかの端末の状態を写したときは写した時刻のまま） */
+    private fun stamp(old: Book, nb: Book): Book {
+        val changed = !sameState(old, nb)
+        return if (changed && nb.stateAt == old.stateAt) nb.copy(stateAt = System.currentTimeMillis()) else nb
     }
 
     /**
@@ -225,10 +231,49 @@ object Repo {
 
     fun deleteBook(id: String) = deleteBooks(setOf(id))
 
+    /** まとめて削除（この端末の本棚から。ほかの端末の本棚と、日ごとの読書記録は残る） */
     fun deleteBooks(ids: Set<String>) {
+        if (ids.isEmpty()) return
         books.removeAll { it.id in ids }
         ids.forEach { File(booksDir, "$it.txt").delete() }
         save()
+    }
+
+    /** 状態・読んだ位置（ゲームブックは通った場面と見つけた結末も）が同じか */
+    private fun sameState(a: Book, b: Book) =
+        a.status == b.status && a.wordsRead == b.wordsRead && a.position == b.position &&
+            a.path == b.path && a.seen == b.seen && a.endings == b.endings
+
+    /** まとめて状態を変える。ゲームブックは結末を見つけて読了になるので、手で読了にはしない */
+    fun setStatusMany(ids: Collection<String>, status: BookStatus) = ids.forEach { id ->
+        if (status == BookStatus.FINISHED && book(id)?.isGame == true) return@forEach
+        setStatus(id, status)
+    }
+
+    /**
+     * ほかの端末で同じ本の状態（未読・読書中・読了と読んだ位置）がより新しく変わっていたら、この端末の本棚もそれに合わせる。
+     * 決め方：最後に状態を変えた端末のものが勝つ。読了回数・語数の記録はそれぞれの端末のまま（二重に数えない）。
+     */
+    fun applyRemoteStates() {
+        if (remote.isEmpty()) return
+        val byKey = remote.values.flatMap { it.books }.groupBy(::bookKey)
+        var changed = false
+        for (i in books.indices) {
+            val local = books.getOrNull(i) ?: break   // 同期中に画面で削除されたとき
+            val best = byKey[bookKey(local)]?.maxByOrNull { it.stateTime } ?: continue
+            if (best.stateTime <= local.stateTime) continue
+            if (sameState(best, local)) continue
+            books[i] = local.copy(
+                status = best.status,
+                wordsRead = best.wordsRead.coerceIn(0, local.totalWords),
+                position = best.position,
+                path = best.path, seen = best.seen, endings = (local.endings + best.endings).distinct(),
+                finishedOn = if (best.status == BookStatus.FINISHED) best.finishedOn ?: local.finishedOn else local.finishedOn,
+                stateAt = best.stateTime,
+            )
+            changed = true
+        }
+        if (changed) save()
     }
 
     // ---------- 記録 ----------
@@ -250,7 +295,8 @@ object Repo {
             .filter { it.date.startsWith(prefix) }.sumOf { it.words }
     val ownTotalWords get() = logs.values.sumOf { it.words }
     val totalWords get() = ownTotalWords + others.values.sumOf { r -> r.days.values.sumOf { it.words } }
-    val totalFinished get() = books.sumOf { it.finishCount } + others.values.sumOf { r -> r.days.values.sumOf { it.booksFinished } }
+    /** 読了冊数（全端末）。日ごとの記録から数えるので、本を削除しても減らない */
+    val totalFinished get() = logs.values.sumOf { it.booksFinished } + others.values.sumOf { r -> r.days.values.sumOf { it.booksFinished } }
 
     /** 今日（または昨日）から遡って、1語以上読んだ日が何日続いているか */
     fun streak(): Int {
@@ -313,7 +359,7 @@ object Repo {
     /**
      * 全端末の本をまとめた一覧（記録・推定レベル・おすすめ用。本文は持たない）。
      * 同じ本が複数の端末にあれば1冊にまとめる：
-     * 読了回数・辞書の回数・読書時間は足し、状態や読んだ所は最後に読んだ端末のもの、
+     * 読了回数・辞書の回数・読書時間は足し、状態や読んだ所は最後に状態を変えた端末のもの、
      * 感想と手で決めたレベルは、最後に読んだ端末で付いているものを使う。
      */
     fun allBooks(): List<Book> {
@@ -328,7 +374,15 @@ object Repo {
         if (list.size == 1) return list[0]
         val byRecent = list.sortedByDescending { it.lastReadAt }
         val latest = byRecent.first()
+        // 状態と読んだ位置は、最後に状態を変えた端末のもの
+        val state = list.maxBy { it.stateTime }
         return latest.copy(
+            status = state.status,
+            wordsRead = state.wordsRead,
+            position = state.position,
+            path = state.path,
+            seen = state.seen,
+            stateAt = state.stateAt,
             id = list.first().id,   // この端末の本があればその ID
             finishCount = list.sumOf { it.finishCount },
             lookups = list.sumOf { it.lookups },
@@ -463,6 +517,7 @@ object Repo {
             put("endingsTotal", b.endingsTotal); put("path", JSONArray(b.path))
             put("seen", JSONArray(b.seen)); put("endings", JSONArray(b.endings))
         }
+        put("stateAt", b.stateAt)
     }
 
     fun bookFromJson(o: JSONObject) = Book(
@@ -488,6 +543,7 @@ object Repo {
         genre = o.optString("genre"),
         endingsTotal = o.optInt("endingsTotal"),
         path = strings(o, "path"), seen = strings(o, "seen"), endings = strings(o, "endings"),
+        stateAt = o.optLong("stateAt"),
     )
 
     private fun strings(o: JSONObject, key: String): List<String> =

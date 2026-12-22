@@ -54,7 +54,15 @@ data class Book(
     val seen: List<String> = emptyList(),
     /** ゲームブック：見つけた結末の場面 */
     val endings: List<String> = emptyList(),
+    /**
+     * 読書の状態（未読・読書中・読了と、読んだ位置）を最後に変えた時刻。
+     * 端末間で状態を合わせるとき、これが新しいほうに合わせる（0 は古い版で記録したもの）。
+     */
+    val stateAt: Long = 0L,
 ) {
+    /** 状態の新しさ。古い版の記録（stateAt なし）は最後に読んだ時刻で代わりにする */
+    val stateTime: Long get() = if (stateAt > 0) stateAt else lastReadAt
+
     val isGame: Boolean get() = endingsTotal > 0
 
     val progress: Float
