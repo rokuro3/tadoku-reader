@@ -22,7 +22,8 @@
 
 ## インストール
 
-`main` に push すると GitHub Actions が APK をビルドし、[Releases の latest](../../releases/tag/latest) に置く。
+`main` に push すると GitHub Actions が APK をビルドし、ビルドごとに `v0.1.<ビルド番号>` のリリースを作って [Releases の Latest](../../releases/latest) にする（アプリのバージョンも `0.1.<ビルド番号>`）。
+いつも最新版を落とすリンクは `https://github.com/rokuro3/tadoku-reader/releases/latest/download/tadoku-reader.apk`。Obtainium にこのリポジトリを登録すれば、新しいビルドを更新として知らせてくれる。
 スマホでそこから `tadoku-reader.apk` をダウンロードしてインストールする（「提供元不明のアプリ」の許可が必要）。
 
 更新時も同じ鍵で署名しているので、上書きインストールすればデータは消えない。

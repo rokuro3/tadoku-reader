@@ -48,17 +48,24 @@ jobs:
           name: tadoku-reader-apk
           path: tadoku-reader.apk
 
-      # スマホから直接ダウンロードできるよう、常に最新版を "latest" リリースに置く
-      - name: Publish latest release
+      # main はビルドごとに v0.1.<ビルド番号> のリリースを作り、「Latest」にする。
+      # タグが毎回変わるので、Obtainium などの更新チェックが新しい版に気づける
+      # （アプリの versionName も 0.1.<ビルド番号> で、タグと一致する）。
+      # いつも最新版を落とすリンク: https://github.com/<owner>/<repo>/releases/latest/download/tadoku-reader.apk
+      - name: Publish versioned release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.${{ github.run_number }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest tadoku-reader.apk \
-            --title "最新版 (build ${{ github.run_number }})" \
+          # 同じビルドを再実行したときのために、同じタグがあれば作り直す
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" tadoku-reader.apk --latest \
+            --title "最新版 0.1.${{ github.run_number }} (build ${{ github.run_number }})" \
             --notes "コミット ${{ github.sha }} から自動ビルドしたAPKです。" \
             --target ${{ github.sha }}
+          # 以前の固定タグ "latest" のリリースは、版が見分けられないのでもう使わない。残っていれば消す
+          gh release delete latest --yes --cleanup-tag || true
 
       # main 以外のブランチは、試す用の "preview" リリース（プレリリース）に置く。latest は変えない
       - name: Publish preview release
