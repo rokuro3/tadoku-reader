@@ -46,7 +46,17 @@ data class Book(
     val series: String = "",
     /** ジャンル（例：文学）。空なら未分類 */
     val genre: String = "",
+    /** ゲームブックの結末の数（0 ならふつうの本） */
+    val endingsTotal: Int = 0,
+    /** ゲームブック：今回通ってきた場面。最後が今いる場面で、空なら最初から */
+    val path: List<String> = emptyList(),
+    /** ゲームブック：読んだことのある場面（語数は場面ごとに一度だけ数える） */
+    val seen: List<String> = emptyList(),
+    /** ゲームブック：見つけた結末の場面 */
+    val endings: List<String> = emptyList(),
 ) {
+    val isGame: Boolean get() = endingsTotal > 0
+
     val progress: Float
         get() = if (totalWords == 0) 0f else (wordsRead.toFloat() / totalWords).coerceIn(0f, 1f)
 }

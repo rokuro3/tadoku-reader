@@ -388,7 +388,8 @@ private fun BookRow(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "%,d語".format(b.totalWords) +
-                        (if (b.finishCount > 0) " ・ ${b.finishCount}回読了" else "") +
+                        (if (b.isGame) " ・ ゲーム 結末${b.endings.size}／${b.endingsTotal}" else "") +
+                        (if (!b.isGame && b.finishCount > 0) " ・ ${b.finishCount}回読了" else "") +
                         (if (b.lookups > 0) " ・ 辞書${b.lookups}回" else ""),
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -419,10 +420,10 @@ private fun BookRow(
         Box {
             IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "メニュー") }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("聞く（読み上げ）") }, { onListen(); menu = false })
-                if (b.status != BookStatus.FINISHED)
+                if (!b.isGame) DropdownMenuItem({ Text("聞く（読み上げ）") }, { onListen(); menu = false })
+                if (!b.isGame && b.status != BookStatus.FINISHED)
                     DropdownMenuItem({ Text("読了にする") }, { Repo.setStatus(b.id, BookStatus.FINISHED); menu = false })
-                if (b.status == BookStatus.FINISHED)
+                if (!b.isGame && b.status == BookStatus.FINISHED)
                     DropdownMenuItem({ Text("もう一度読む") }, { Repo.reread(b.id); menu = false })
                 if (b.status != BookStatus.UNREAD)
                     DropdownMenuItem({ Text("未読に戻す") }, { Repo.setStatus(b.id, BookStatus.UNREAD); menu = false })

@@ -29,6 +29,7 @@ import com.rokuro3.tadoku.data.Level
 import com.rokuro3.tadoku.data.Repo
 import com.rokuro3.tadoku.data.TextUtil
 import com.rokuro3.tadoku.data.Sync
+import com.rokuro3.tadoku.ui.GameScreen
 import com.rokuro3.tadoku.ui.LibraryScreen
 import com.rokuro3.tadoku.ui.PlayerScreen
 import com.rokuro3.tadoku.ui.ReaderScreen
@@ -46,7 +47,7 @@ class MainActivity : ComponentActivity() {
         Level.init(applicationContext)
         Repo.init(applicationContext)
         // 以前に追加した本のレベルを裏で計算する
-        Thread { runCatching { Repo.ensureLevels() } }.start()
+        Thread { runCatching { Repo.convertGames(); Repo.ensureLevels() } }.start()
         Sync.init(applicationContext)
         Speaker.init(applicationContext)
         Dictionary.init(applicationContext)
@@ -69,6 +70,12 @@ class MainActivity : ComponentActivity() {
                     // 読み上げ画面を閉じても、再生は止めない（止めるのは一時停止ボタン）
                     BackHandler { player = false }
                     PlayerScreen(onClose = { player = false })
+                } else if (current != null && current.isGame) {
+                    BackHandler { openId = null }
+                    GameScreen(
+                        book = current, onClose = { openId = null },
+                        onListen = { title, paras -> Speaker.loadText(title, paras); player = true },
+                    )
                 } else if (current != null) {
                     BackHandler { openId = null }
                     ReaderScreen(book = current, onClose = { openId = null }, onListen = listen)

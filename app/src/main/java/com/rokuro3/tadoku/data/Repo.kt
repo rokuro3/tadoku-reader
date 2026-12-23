@@ -42,9 +42,11 @@ object Repo {
         val id = UUID.randomUUID().toString()
         val (text, series, genre) = TextUtil.splitTags(rawText)
         File(booksDir, "$id.txt").writeText(text)
+        val game = Gamebook.parse(text)
         val book = Book(
-            id = id, title = title.ifBlank { "無題" }, totalWords = TextUtil.countWords(text),
-            level = Level.textLevel(text), series = series, genre = genre,
+            id = id, title = title.ifBlank { "無題" }, totalWords = game?.totalWords ?: TextUtil.countWords(text),
+            level = Level.textLevel(game?.plainText ?: text), series = series, genre = genre,
+            endingsTotal = game?.endings?.size ?: 0,
         )
         books.add(0, book)
         save()
@@ -116,6 +118,51 @@ object Repo {
         return justFinished
     }
 
+    /**
+     * ゲームブックの場面を読み終えて、次へ進む（結末なら、その結末を記録する）。
+     * 語数は、初めて読んだ場面の分だけ数える。最初の結末を見つけたら読了にする。
+     */
+    fun playScene(id: String, scene: Scene, newPath: List<String>) {
+        val b = book(id) ?: return
+        val words = if (scene.id in b.seen) 0 else scene.words
+        val now = System.currentTimeMillis()
+        val gap = lastProgressAt[id]?.let { now - it } ?: 0L
+        val timed = words > 0 && gap in 1..maxOf(120_000L, words * 60_000L / 40)
+        lastProgressAt[id] = now
+        val firstEnding = scene.ending != null && b.endings.isEmpty()
+        update(id) { old ->
+            old.copy(
+                path = newPath,
+                seen = if (words > 0) old.seen + scene.id else old.seen,
+                endings = if (scene.ending != null && scene.id !in old.endings) old.endings + scene.id else old.endings,
+                wordsRead = (old.wordsRead + words).coerceAtMost(old.totalWords),
+                lastReadAt = now,
+                readMillis = old.readMillis + if (timed) gap else 0L,
+                timedWords = old.timedWords + if (timed) words else 0,
+                status = if (firstEnding) BookStatus.FINISHED else if (old.status == BookStatus.UNREAD) BookStatus.READING else old.status,
+                finishCount = old.finishCount + if (firstEnding) 1 else 0,
+                finishedOn = if (firstEnding) today() else old.finishedOn,
+            )
+        }
+        if (words > 0 || firstEnding) addToToday(words = words, finished = if (firstEnding) 1 else 0)
+    }
+
+    fun setPath(id: String, path: List<String>) = update(id) { it.copy(path = path) }
+
+    /** ゲームブックに対応する前の版で、ふつうの本として取り込んだものを直す */
+    fun convertGames() {
+        books.filter { !it.isGame }.map { it.id }.forEach { id ->
+            val text = bookText(id)
+            val game = (if (Gamebook.looksLike(text)) Gamebook.parse(text) else null) ?: return@forEach
+            update(id) {
+                it.copy(
+                    totalWords = game.totalWords, level = Level.textLevel(game.plainText), endingsTotal = game.endings.size,
+                    status = BookStatus.UNREAD, wordsRead = 0, position = 0, todayDate = null, todayStart = 0,
+                )
+            }
+        }
+    }
+
     /** 手動で状態を変える（本棚のメニューから） */
     fun setStatus(id: String, status: BookStatus) {
         val b = book(id) ?: return
@@ -128,7 +175,12 @@ object Repo {
                 addToToday(words = remaining.coerceAtLeast(0), finished = 1)
             }
             BookStatus.READING -> update(id) { it.copy(status = status) }
-            BookStatus.UNREAD -> update(id) { it.copy(status = status, wordsRead = 0, position = 0) }
+            BookStatus.UNREAD -> update(id) {
+                it.copy(
+                    status = status, wordsRead = 0, position = 0,
+                    path = emptyList(), seen = emptyList(), endings = emptyList(),
+                )
+            }
         }
     }
 
@@ -289,6 +341,7 @@ object Repo {
             feeling = byRecent.firstOrNull { it.feeling != 0 }?.feeling ?: 0,
             series = list.firstOrNull { it.series.isNotEmpty() }?.series ?: "",
             genre = list.firstOrNull { it.genre.isNotEmpty() }?.genre ?: "",
+            endings = list.flatMap { it.endings }.distinct(),
         )
     }
 
@@ -406,6 +459,10 @@ object Repo {
         put("level", b.level); put("levelManual", b.levelManual)
         put("readMillis", b.readMillis); put("timedWords", b.timedWords); put("feeling", b.feeling)
         put("series", b.series); put("genre", b.genre)
+        if (b.isGame) {
+            put("endingsTotal", b.endingsTotal); put("path", JSONArray(b.path))
+            put("seen", JSONArray(b.seen)); put("endings", JSONArray(b.endings))
+        }
     }
 
     fun bookFromJson(o: JSONObject) = Book(
@@ -429,7 +486,12 @@ object Repo {
         feeling = o.optInt("feeling"),
         series = o.optString("series"),
         genre = o.optString("genre"),
+        endingsTotal = o.optInt("endingsTotal"),
+        path = strings(o, "path"), seen = strings(o, "seen"), endings = strings(o, "endings"),
     )
+
+    private fun strings(o: JSONObject, key: String): List<String> =
+        o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
 
     fun vocabToJson(v: VocabEntry) = JSONObject().apply {
         put("id", v.id); put("word", v.word); put("meaning", v.meaning)

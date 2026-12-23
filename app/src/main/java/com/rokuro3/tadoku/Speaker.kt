@@ -120,6 +120,14 @@ object Speaker {
                 chunk(paras[i]).forEach { list.add(SpeechItem(book.title, it)) }
             }
         }
+        start(list)
+    }
+
+    /** 渡された段落を読み上げる（ゲームブックの今の場面用） */
+    fun loadText(title: String, paragraphs: List<String>) =
+        start(paragraphs.flatMap(::chunk).map { SpeechItem(title, it) })
+
+    private fun start(list: List<SpeechItem>) {
         stopEngine()
         items = list
         index = 0

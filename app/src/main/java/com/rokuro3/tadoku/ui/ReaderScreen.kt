@@ -80,7 +80,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** 調べたいもの：word があれば単語、なければ文 */
-private data class Lookup(val word: String?, val sentence: String)
+internal data class Lookup(val word: String?, val sentence: String)
 
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
@@ -236,7 +236,7 @@ fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> U
 }
 
 @Composable
-private fun Paragraph(text: String, fontSize: Float, onTap: (Int) -> Unit, onLongPress: (Int) -> Unit) {
+internal fun Paragraph(text: String, fontSize: Float, onTap: (Int) -> Unit, onLongPress: (Int) -> Unit) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val tap by rememberUpdatedState(onTap)
     val longPress by rememberUpdatedState(onLongPress)
@@ -261,7 +261,7 @@ private fun Paragraph(text: String, fontSize: Float, onTap: (Int) -> Unit, onLon
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
+internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
     var wordJa by remember(lk) { mutableStateOf<String?>(null) }
     var sentenceJa by remember(lk) { mutableStateOf<String?>(null) }
     var wantSentence by remember(lk) { mutableStateOf(lk.word == null) }
