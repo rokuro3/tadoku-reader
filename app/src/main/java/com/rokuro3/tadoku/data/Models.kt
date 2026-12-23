@@ -42,6 +42,10 @@ data class Book(
     val timedWords: Int = 0,
     /** 読んだあとの感想（0=なし 1=やさしい 2=ちょうどいい 3=難しい） */
     val feeling: Int = 0,
+    /** 作品名（例：銀河鉄道の夜）。空なら未分類 */
+    val series: String = "",
+    /** ジャンル（例：文学）。空なら未分類 */
+    val genre: String = "",
 ) {
     val progress: Float
         get() = if (totalWords == 0) 0f else (wordsRead.toFloat() / totalWords).coerceIn(0f, 1f)

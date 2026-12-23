@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -47,7 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
+import com.rokuro3.tadoku.data.DEFAULT_GENRES
 import com.rokuro3.tadoku.data.Repo
+import com.rokuro3.tadoku.data.ScoreBand
+import com.rokuro3.tadoku.data.ShelfFilter
+import com.rokuro3.tadoku.data.TextUtil
 import com.rokuro3.tadoku.data.feelingLabel
 import com.rokuro3.tadoku.data.Level
 import com.rokuro3.tadoku.data.Estimate
@@ -67,39 +74,39 @@ fun LibraryScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { onImport(it, false) }
     }
-    var filter by remember { mutableStateOf<BookStatus?>(null) }
     var renaming by remember { mutableStateOf<Book?>(null) }
     var deleting by remember { mutableStateOf<Book?>(null) }
     var listening by remember { mutableStateOf<Book?>(null) }
     var leveling by remember { mutableStateOf<Book?>(null) }
     var feelingFor by remember { mutableStateOf<Book?>(null) }
+    var tagging by remember { mutableStateOf<Book?>(null) }
+    // 確認の画面を出した時点の本だけを消す（そのあと同期で増えた本は消さない）
+    var deletingAll by remember { mutableStateOf<List<Book>?>(null) }
     val est = Level.estimate(Repo.allBooks())
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
             item { TodayHeader() }
             item { ListenBar(onListen, onShowPlayer) }
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("すべて ${Repo.books.size}") })
-                    BookStatus.entries.forEach { s ->
-                        FilterChip(
-                            selected = filter == s, onClick = { filter = s },
-                            label = { Text("${s.label} ${Repo.books.count { it.status == s }}") },
-                        )
+            item { ShelfFilters() }
+            val shown = Repo.books.filter(ShelfFilter::matches)
+                .sortedWith(compareByDescending<Book> { it.lastReadAt }.thenByDescending { it.addedAt })
+            if (Repo.books.isNotEmpty()) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${shown.size}冊を表示", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        if (ShelfFilter.active) TextButton({ ShelfFilter.clear() }) { Text("条件を解除") }
+                        if (shown.isNotEmpty()) TextButton({ deletingAll = shown }) { Text("まとめて削除") }
                     }
                 }
             }
-            val shown = Repo.books
-                .filter { filter == null || it.status == filter }
-                .sortedWith(compareByDescending<Book> { it.lastReadAt }.thenByDescending { it.addedAt })
             if (Repo.books.isEmpty()) {
                 item { EmptyLibrary(onPick = { picker.launch(arrayOf("text/*", "application/octet-stream")) }) }
             }
-            items(shown, key = { it.id }) { b ->
+            val row: @Composable (Book) -> Unit = { b ->
                 BookRow(
                     b,
                     onOpen = { onOpen(b.id) },
@@ -109,8 +116,18 @@ fun LibraryScreen(
                     est = est,
                     onSetLevel = { leveling = b },
                     onFeeling = { feelingFor = b },
+                    onTags = { tagging = b },
                 )
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            }
+            if (ShelfFilter.bySeries) {
+                // 最近読んだ作品から順に。作品の中はタイトル順（話数順）、作品名のない本は最後
+                shown.groupBy { it.series }.toList().sortedBy { it.first.isEmpty() }.forEach { (series, list) ->
+                    item(key = "series:$series") { SeriesHeader(series, list) }
+                    items(list.sortedWith(compareBy<Book, String>(TextUtil.naturalOrder) { it.title }), key = { it.id }) { row(it) }
+                }
+            } else {
+                items(shown, key = { it.id }) { row(it) }
             }
             item { Spacer(Modifier.height(96.dp)) }
         }
@@ -201,6 +218,51 @@ fun LibraryScreen(
             dismissButton = { TextButton({ listening = null }) { Text("やめる") } },
         )
     }
+    tagging?.let { b ->
+        var series by remember(b.id) { mutableStateOf(b.series) }
+        var genre by remember(b.id) { mutableStateOf(b.genre) }
+        AlertDialog(
+            onDismissRequest = { tagging = null },
+            title = { Text("「${b.title}」の分類") },
+            text = {
+                Column {
+                    OutlinedTextField(series, { series = it }, singleLine = true, label = { Text("作品") })
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(genre, { genre = it }, singleLine = true, label = { Text("ジャンル") })
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        (DEFAULT_GENRES + Repo.books.map { it.genre }).filter { it.isNotEmpty() }.distinct().forEach { g ->
+                            FilterChip(selected = genre == g, onClick = { genre = g }, label = { Text(g) })
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ Repo.setTags(b.id, series, genre); tagging = null }) { Text("保存") } },
+            dismissButton = { TextButton({ tagging = null }) { Text("やめる") } },
+        )
+    }
+    deletingAll?.let { list ->
+        AlertDialog(
+            onDismissRequest = { deletingAll = null },
+            title = { Text("表示中の${list.size}冊を削除しますか？") },
+            text = {
+                Text(
+                    list.take(5).joinToString("\n") { "・${it.title}" } +
+                        (if (list.size > 5) "\nほか${list.size - 5}冊" else "") +
+                        "\n\n元に戻せません。日ごとの語数と読了冊数は残りますが、本ごとの読み方や感想は消えます。" +
+                        "\ninbox のファイルは消えませんが、この端末にはもう取り込まれません。",
+                )
+            },
+            confirmButton = {
+                TextButton({ Repo.deleteBooks(list.map { it.id }.toSet()); deletingAll = null }) {
+                    Text("${list.size}冊を削除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton({ deletingAll = null }) { Text("やめる") } },
+        )
+    }
     deleting?.let { b ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -209,6 +271,75 @@ fun LibraryScreen(
             confirmButton = { TextButton({ Repo.deleteBook(b.id); deleting = null }) { Text("削除") } },
             dismissButton = { TextButton({ deleting = null }) { Text("やめる") } },
         )
+    }
+}
+
+/** 本棚の絞り込み（検索・状態・ジャンル・スコア・作品） */
+@Composable
+private fun ShelfFilters() {
+    val f = ShelfFilter
+    val books = Repo.books
+    if (books.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        OutlinedTextField(
+            f.query, { f.query = it }, singleLine = true,
+            placeholder = { Text("タイトル・作品名で検索") },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(selected = f.status == null, onClick = { f.status = null }, label = { Text("すべて ${books.size}") })
+            BookStatus.entries.forEach { s ->
+                FilterChip(
+                    selected = f.status == s, onClick = { f.status = s },
+                    label = { Text("${s.label} ${books.count { it.status == s }}") },
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(selected = f.bySeries, onClick = { f.bySeries = !f.bySeries }, label = { Text("作品ごとに並べる") })
+            PickChip("ジャンル", f.genre, tagOptions(books.map { it.genre })) { f.genre = it }
+            PickChip("スコア", f.score, ScoreBand.entries.map { it to it.label }) { f.score = it }
+            PickChip("作品", f.series, tagOptions(books.map { it.series })) { f.series = it }
+        }
+    }
+}
+
+/** 今ある名前と冊数の一覧。空の名前は「未分類」として最後に出す */
+private fun tagOptions(names: List<String>): List<Pair<String, String>> =
+    names.groupingBy { it }.eachCount().toList()
+        .sortedWith(compareBy<Pair<String, Int>> { it.first.isEmpty() }.thenByDescending { it.second })
+        .map { (n, c) -> n to "${n.ifEmpty { "未分類" }}（$c）" }
+
+/** 押すと選択肢が出るチップ */
+@Composable
+private fun <T : Any> PickChip(name: String, selected: T?, options: List<Pair<T, String>>, onPick: (T?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selected != null, onClick = { open = true },
+            label = { Text(if (selected == null) name else options.firstOrNull { it.first == selected }?.second ?: name) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null) },
+        )
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("すべて") }, { onPick(null); open = false })
+            options.forEach { (v, label) -> DropdownMenuItem({ Text(label) }, { onPick(v); open = false }) }
+        }
+    }
+}
+
+@Composable
+private fun SeriesHeader(series: String, list: List<Book>) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(series.ifEmpty { "作品名なし" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text("読了 ${list.count { it.status == BookStatus.FINISHED }} / ${list.size}", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -242,7 +373,7 @@ private fun TodayHeader() {
 @Composable
 private fun BookRow(
     b: Book, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onListen: () -> Unit,
-    est: Estimate?, onSetLevel: () -> Unit, onFeeling: () -> Unit,
+    est: Estimate?, onSetLevel: () -> Unit, onFeeling: () -> Unit, onTags: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -262,6 +393,8 @@ private fun BookRow(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            val tags = listOf(b.series, b.genre).filter { it.isNotEmpty() }
+            if (tags.isNotEmpty()) Text(tags.joinToString(" ・ "), style = MaterialTheme.typography.bodySmall)
             // レベルと、今の推定実力に対してどうか・実際の読み方の判定
             val lv = Level.bookLevel(b)
             if (lv > 0) {
@@ -295,6 +428,7 @@ private fun BookRow(
                     DropdownMenuItem({ Text("未読に戻す") }, { Repo.setStatus(b.id, BookStatus.UNREAD); menu = false })
                 DropdownMenuItem({ Text("感想を記録") }, { onFeeling(); menu = false })
                 DropdownMenuItem({ Text("レベルを設定") }, { onSetLevel(); menu = false })
+                DropdownMenuItem({ Text("作品・ジャンルを設定") }, { onTags(); menu = false })
                 DropdownMenuItem({ Text("タイトルを変更") }, { onRename(); menu = false })
                 DropdownMenuItem({ Text("削除") }, { onDelete(); menu = false })
             }

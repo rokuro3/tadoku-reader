@@ -37,12 +37,14 @@ object Repo {
 
     // ---------- 本 ----------
 
-    fun addBook(title: String, text: String): Book {
+    /** 本を追加する。本文の先頭に「作品:」「ジャンル:」の行があれば、分類として読み取る */
+    fun addBook(title: String, rawText: String): Book {
         val id = UUID.randomUUID().toString()
+        val (text, series, genre) = TextUtil.splitTags(rawText)
         File(booksDir, "$id.txt").writeText(text)
         val book = Book(
             id = id, title = title.ifBlank { "無題" }, totalWords = TextUtil.countWords(text),
-            level = Level.textLevel(text),
+            level = Level.textLevel(text), series = series, genre = genre,
         )
         books.add(0, book)
         save()
@@ -151,9 +153,29 @@ object Repo {
 
     fun countLookup(id: String) = update(id) { it.copy(lookups = it.lookups + 1) }
 
-    fun deleteBook(id: String) {
-        books.removeAll { it.id == id }
-        File(booksDir, "$id.txt").delete()
+    fun setTags(id: String, series: String, genre: String) =
+        update(id) { it.copy(series = series.trim(), genre = genre.trim()) }
+
+    /** タイトルが同じで、まだ何も分類していない本にタグを付ける（手で付けた分類は変えない） */
+    fun fillTags(title: String, series: String, genre: String) {
+        val key = title.trim().lowercase()
+        books.filter { it.title.trim().lowercase() == key && it.series.isEmpty() && it.genre.isEmpty() }
+            .map { it.id }.forEach { setTags(it, series, genre) }
+    }
+
+    /** 自分で追加した本など、まだ分類のない本のタイトルに、分類済みの作品名が入っていれば同じ分類を付ける */
+    fun fillTagsFromTitles() {
+        val known = allBooks().filter { it.series.length >= 3 }.distinctBy { it.series }
+        books.filter { it.series.isEmpty() && it.genre.isEmpty() }.forEach { b ->
+            known.firstOrNull { it.series in b.title }?.let { setTags(b.id, it.series, it.genre) }
+        }
+    }
+
+    fun deleteBook(id: String) = deleteBooks(setOf(id))
+
+    fun deleteBooks(ids: Set<String>) {
+        books.removeAll { it.id in ids }
+        ids.forEach { File(booksDir, "$it.txt").delete() }
         save()
     }
 
@@ -265,6 +287,8 @@ object Repo {
             level = list.firstOrNull { it.level > 0 }?.level ?: 0,
             levelManual = byRecent.firstOrNull { it.levelManual > 0 }?.levelManual ?: 0,
             feeling = byRecent.firstOrNull { it.feeling != 0 }?.feeling ?: 0,
+            series = list.firstOrNull { it.series.isNotEmpty() }?.series ?: "",
+            genre = list.firstOrNull { it.genre.isNotEmpty() }?.genre ?: "",
         )
     }
 
@@ -381,6 +405,7 @@ object Repo {
         put("todayDate", b.todayDate ?: ""); put("todayStart", b.todayStart)
         put("level", b.level); put("levelManual", b.levelManual)
         put("readMillis", b.readMillis); put("timedWords", b.timedWords); put("feeling", b.feeling)
+        put("series", b.series); put("genre", b.genre)
     }
 
     fun bookFromJson(o: JSONObject) = Book(
@@ -402,6 +427,8 @@ object Repo {
         readMillis = o.optLong("readMillis"),
         timedWords = o.optInt("timedWords"),
         feeling = o.optInt("feeling"),
+        series = o.optString("series"),
+        genre = o.optString("genre"),
     )
 
     fun vocabToJson(v: VocabEntry) = JSONObject().apply {

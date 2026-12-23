@@ -198,15 +198,15 @@ object Sync {
             appendLine("- reason: ${plan.reason}")
             appendLine()
             appendLine("## 最近の本")
-            appendLine("| タイトル | レベル | 語数 | 状態 | 読み方 | 感想 | 毎分語数 | 辞書/千語 | 最後に読んだ日 |")
-            appendLine("|---|---:|---:|---|---|---|---:|---:|---|")
+            appendLine("| タイトル | レベル | 語数 | 状態 | 読み方 | 感想 | 毎分語数 | 辞書/千語 | 最後に読んだ日 | 作品 | ジャンル |")
+            appendLine("|---|---:|---:|---|---|---|---:|---:|---|---|---|")
             allBooks.sortedByDescending { it.lastReadAt }.take(20).forEach { b ->
                 val last = if (b.lastReadAt > 0)
                     java.time.Instant.ofEpochMilli(b.lastReadAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() else ""
                 appendLine(
                     "| ${b.title.replace("|", "/")} | ${Level.bookLevel(b).takeIf { it > 0 }?.let(Level::step50) ?: ""} | ${b.totalWords} | " +
                         "${b.status.label} ${(b.progress * 100).toInt()}% | ${Level.fit(b)?.label ?: ""} | ${feelingLabel(b.feeling) ?: ""} | ${Level.wpm(b) ?: ""} | " +
-                        "${"%.1f".format(Level.lookupsPer1000(b))} | $last |"
+                        "${"%.1f".format(Level.lookupsPer1000(b))} | $last | ${b.series.replace("|", "/")} | ${b.genre.replace("|", "/")} |"
                 )
             }
             appendLine()
@@ -218,26 +218,50 @@ object Sync {
 
     /**
      * 共有フォルダの inbox/ に置かれた .txt を本棚に取り込む（Claude が作った英文の受け口）。
-     * 取り込んだファイル名は端末ごとに覚えておき、二度は取り込まない。
+     * 中のフォルダも見る。取り込んだファイル名は端末ごとに覚えておき、二度は取り込まない
+     * （名前だけで見分けるので、フォルダを移しても取り込み直さない）。
+     * 取り込み済みのファイルにあとからタグの行が付いたら、本棚の本にも付ける。
      */
     private fun importInbox(dir: DocumentFile) {
         val inbox = dir.findFile("inbox") ?: dir.createDirectory("inbox") ?: return
         val done = prefs.getStringSet("imported", emptySet())!!.toMutableSet()
+        // タグを確かめたファイル（名前と更新日時）。変わっていなければ読み直さない
+        val tagged = prefs.getStringSet("tagged", emptySet())!!
+        val seen = mutableSetOf<String>()
         var changed = false
-        inbox.listFiles().sortedBy { it.name }.forEach { f ->
-            val n = f.name ?: return@forEach
-            if (!n.endsWith(".txt") || n.contains("sync-conflict") || n in done) return@forEach
+        inboxFiles(inbox).sortedBy { it.first }.forEach { (n, f) ->
+            val stamp = "$n|${f.lastModified()}"
+            if (n in done && stamp in tagged) { seen.add(stamp); return@forEach }
             val text = runCatching {
                 appContext.contentResolver.openInputStream(f.uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
             }.getOrNull() ?: return@forEach
             if (text.isBlank()) return@forEach
             val (title, body) = TextUtil.splitTitle(text, n.removeSuffix(".txt"))
-            Repo.addBook(title, body)
-            done.add(n)
+            if (n in done) {
+                val t = TextUtil.splitTags(body)
+                if (t.series.isNotEmpty() || t.genre.isNotEmpty()) Repo.fillTags(title, t.series, t.genre)
+            } else {
+                Repo.addBook(title, body)
+                done.add(n)
+            }
+            seen.add(stamp)
             changed = true
         }
-        if (changed) prefs.edit().putStringSet("imported", done).apply()
+        if (changed) Repo.fillTagsFromTitles()
+        prefs.edit().putStringSet("imported", done).putStringSet("tagged", seen).apply()
     }
+
+    /** inbox の中の .txt（フォルダの中も含む）。「.」で始まるフォルダは同期ソフトの控えなので見ない */
+    private fun inboxFiles(dir: DocumentFile, depth: Int = 0): List<Pair<String, DocumentFile>> =
+        dir.listFiles().flatMap { f ->
+            val n = f.name ?: return@flatMap emptyList()
+            when {
+                n.startsWith(".") -> emptyList()
+                f.isDirectory -> if (depth < 3) inboxFiles(f, depth + 1) else emptyList()
+                n.endsWith(".txt") && !n.contains("sync-conflict") -> listOf(n to f)
+                else -> emptyList()
+            }
+        }
 
     private val rowRegex = Regex("""^\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|""")
 
