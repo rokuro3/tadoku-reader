@@ -35,8 +35,6 @@ data class Book(
     val todayStart: Int = 0,
     /** 本文から推定した難しさ（TOEIC相当の点数。0 は未計算） */
     val level: Int = 0,
-    /** 手で設定したレベル（0 なら自動の値を使う） */
-    val levelManual: Int = 0,
     /** 実際に読んでいた時間と、その間に読んだ語数（読む速さの計算用。手を止めていた時間は除く） */
     val readMillis: Long = 0L,
     val timedWords: Int = 0,

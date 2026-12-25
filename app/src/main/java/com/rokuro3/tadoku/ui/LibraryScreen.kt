@@ -66,7 +66,6 @@ import com.rokuro3.tadoku.data.TextUtil
 import com.rokuro3.tadoku.data.feelingLabel
 import com.rokuro3.tadoku.data.Level
 import com.rokuro3.tadoku.data.Estimate
-import androidx.compose.material3.Slider
 import com.rokuro3.tadoku.Segment
 import com.rokuro3.tadoku.Speaker
 import androidx.compose.material3.Button
@@ -85,7 +84,6 @@ fun LibraryScreen(
     var renaming by remember { mutableStateOf<Book?>(null) }
     var deleting by remember { mutableStateOf<Book?>(null) }
     var listening by remember { mutableStateOf<Book?>(null) }
-    var leveling by remember { mutableStateOf<Book?>(null) }
     var feelingFor by remember { mutableStateOf<Book?>(null) }
     var tagging by remember { mutableStateOf<Book?>(null) }
     // 確認の画面を出した時点の本だけを消す（そのあと同期で増えた本は消さない）
@@ -133,7 +131,6 @@ fun LibraryScreen(
                     onDelete = { deleting = b },
                     onListen = { listening = b },
                     est = est,
-                    onSetLevel = { leveling = b },
                     onFeeling = { feelingFor = b },
                     onTags = { tagging = b },
                 )
@@ -220,32 +217,6 @@ fun LibraryScreen(
             confirmButton = { TextButton({ feelingFor = null }) { Text("閉じる") } },
             dismissButton = {
                 if (b.feeling > 0) TextButton({ Repo.setFeeling(b.id, 0); feelingFor = null }) { Text("消す") }
-            },
-        )
-    }
-    leveling?.let { b ->
-        var value by remember(b.id) { mutableStateOf(Level.step50(Level.bookLevel(b).takeIf { it > 0 } ?: 500).toFloat()) }
-        AlertDialog(
-            onDismissRequest = { leveling = null },
-            title = { Text("「${b.title}」のレベル") },
-            text = {
-                Column {
-                    Text(
-                        "自動の判定: " + (if (b.level > 0) "TOEIC ${Level.step50(b.level)}点相当" else "計算中") +
-                            "\n本のレベル（YLやシリーズの目安）が分かっていれば、ここで直せます。",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text("TOEIC ${value.toInt()}点相当", style = MaterialTheme.typography.titleLarge)
-                    Slider(value = value, onValueChange = { value = (it / 50).toInt() * 50f }, valueRange = 200f..990f, steps = 14)
-                }
-            },
-            confirmButton = { TextButton({ Repo.setManualLevel(b.id, value.toInt()); leveling = null }) { Text("設定") } },
-            dismissButton = {
-                Row {
-                    if (b.levelManual > 0) TextButton({ Repo.setManualLevel(b.id, 0); leveling = null }) { Text("自動に戻す") }
-                    TextButton({ leveling = null }) { Text("やめる") }
-                }
             },
         )
     }
@@ -431,7 +402,7 @@ private fun TodayHeader() {
 private fun BookRow(
     b: Book, selecting: Boolean, checked: Boolean, onOpen: () -> Unit, onLongPress: () -> Unit,
     onRename: () -> Unit, onDelete: () -> Unit, onListen: () -> Unit,
-    est: Estimate?, onSetLevel: () -> Unit, onFeeling: () -> Unit, onTags: () -> Unit,
+    est: Estimate?, onFeeling: () -> Unit, onTags: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -462,7 +433,7 @@ private fun BookRow(
             if (lv > 0) {
                 val fit = Level.fit(b)
                 Text(
-                    "TOEIC ${Level.step50(lv)}点相当" + (if (b.levelManual > 0) "（手動）" else "") +
+                    "TOEIC ${Level.step50(lv)}点相当" +
                         (Level.suitability(b, est)?.let { " ・ $it" } ?: "") +
                         (fit?.let { " ・ 読み方: ${it.label}" } ?: "") +
                         (feelingLabel(b.feeling)?.let { " ・ 感想: $it" } ?: ""),
@@ -489,7 +460,6 @@ private fun BookRow(
                 if (b.status != BookStatus.UNREAD)
                     DropdownMenuItem({ Text("未読に戻す") }, { Repo.setStatus(b.id, BookStatus.UNREAD); Sync.syncAsync(); menu = false })
                 DropdownMenuItem({ Text("感想を記録") }, { onFeeling(); menu = false })
-                DropdownMenuItem({ Text("レベルを設定") }, { onSetLevel(); menu = false })
                 DropdownMenuItem({ Text("作品・ジャンルを設定") }, { onTags(); menu = false })
                 DropdownMenuItem({ Text("タイトルを変更") }, { onRename(); menu = false })
                 DropdownMenuItem({ Text("削除") }, { onDelete(); menu = false })

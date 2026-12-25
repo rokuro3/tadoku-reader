@@ -92,7 +92,7 @@ object Level {
     /** 表示用：50点刻みに丸める（推定には±100点ほどの誤差がある前提） */
     fun step50(score: Int): Int = ((score + 25) / 50 * 50).coerceIn(200, 990)
 
-    fun bookLevel(b: Book): Int = if (b.levelManual > 0) b.levelManual else b.level
+    fun bookLevel(b: Book): Int = b.level
 
     /** 読む速さ（1分あたりの語数）。300語以上の計測がないと null */
     fun wpm(b: Book): Int? =

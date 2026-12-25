@@ -197,8 +197,6 @@ object Repo {
 
     fun setFeeling(id: String, feeling: Int) = update(id) { it.copy(feeling = feeling) }
 
-    fun setManualLevel(id: String, level: Int) = update(id) { it.copy(levelManual = level) }
-
     /** レベル未計算の本（以前に追加した本）を計算する。時間がかかるので裏で呼ぶ */
     fun ensureLevels() {
         books.filter { it.level == 0 }.map { it.id }.forEach { id ->
@@ -391,7 +389,6 @@ object Repo {
             addedAt = list.minOf { it.addedAt },
             finishedOn = list.mapNotNull { it.finishedOn }.maxOrNull(),
             level = list.firstOrNull { it.level > 0 }?.level ?: 0,
-            levelManual = byRecent.firstOrNull { it.levelManual > 0 }?.levelManual ?: 0,
             feeling = byRecent.firstOrNull { it.feeling != 0 }?.feeling ?: 0,
             series = list.firstOrNull { it.series.isNotEmpty() }?.series ?: "",
             genre = list.firstOrNull { it.genre.isNotEmpty() }?.genre ?: "",
@@ -510,7 +507,7 @@ object Repo {
         put("lookups", b.lookups); put("addedAt", b.addedAt)
         put("lastReadAt", b.lastReadAt); put("finishedOn", b.finishedOn ?: "")
         put("todayDate", b.todayDate ?: ""); put("todayStart", b.todayStart)
-        put("level", b.level); put("levelManual", b.levelManual)
+        put("level", b.level)
         put("readMillis", b.readMillis); put("timedWords", b.timedWords); put("feeling", b.feeling)
         put("series", b.series); put("genre", b.genre)
         if (b.isGame) {
@@ -535,7 +532,6 @@ object Repo {
         todayDate = o.optString("todayDate").ifEmpty { null },
         todayStart = o.optInt("todayStart"),
         level = o.optInt("level"),
-        levelManual = o.optInt("levelManual"),
         readMillis = o.optLong("readMillis"),
         timedWords = o.optInt("timedWords"),
         feeling = o.optInt("feeling"),
