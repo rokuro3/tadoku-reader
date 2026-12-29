@@ -165,6 +165,9 @@ fun StatsScreen(modifier: Modifier) {
         SyncSection()
 
         Spacer(Modifier.height(24.dp))
+        HomeAiSettings()
+
+        Spacer(Modifier.height(24.dp))
         OutlinedButton({
             clipboard.setText(AnnotatedString(Repo.logMarkdown()))
             Toast.makeText(context, "Markdownでコピーしました（Obsidianに貼れます）", Toast.LENGTH_SHORT).show()

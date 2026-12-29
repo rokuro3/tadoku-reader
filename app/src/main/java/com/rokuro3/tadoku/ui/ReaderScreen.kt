@@ -41,6 +41,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,6 +75,7 @@ import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Dictionary
 import com.rokuro3.tadoku.data.EjDict
+import com.rokuro3.tadoku.data.Relay
 import com.rokuro3.tadoku.data.Repo
 import com.rokuro3.tadoku.data.Sync
 import com.rokuro3.tadoku.data.TextUtil
@@ -208,7 +211,7 @@ fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> U
     // 翻訳シート
     lookup?.let { lk ->
         ModalBottomSheet(onDismissRequest = { lookup = null }) {
-            LookupSheet(lk, live.title, onDone = { lookup = null })
+            LookupSheet(lk, book.id, live.title, onDone = { lookup = null })
         }
     }
 
@@ -262,7 +265,7 @@ internal fun Paragraph(text: String, fontSize: Float, onTap: (Int) -> Unit, onLo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
+internal fun LookupSheet(lk: Lookup, bookId: String, bookTitle: String, onDone: () -> Unit) {
     var wordJa by remember(lk) { mutableStateOf<String?>(null) }
     var sentenceJa by remember(lk) { mutableStateOf<String?>(null) }
     // 文の訳は Google 翻訳アプリで出す。アプリが無いときだけ端末内の機械翻訳をここに出す
@@ -272,6 +275,12 @@ internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
     var dictDone by remember(lk) { mutableStateOf(lk.word == null) }
     var wantWordMt by remember(lk) { mutableStateOf(false) }
     var showAll by remember(lk) { mutableStateOf(false) }
+    // 英和と英英のどちらを見ているか（最後に見たほうを覚えておく）
+    var kind by remember { mutableStateOf(Dictionary.lastKind) }
+    var ee by remember(lk) { mutableStateOf<EjDict.Result?>(null) }
+    var eeDone by remember(lk) { mutableStateOf(false) }
+    // 家の PC の AI に聞いた質問（null ならまだ聞いていない）
+    var homeAsk by remember(lk) { mutableStateOf<String?>(null) }
     var error by remember(lk) { mutableStateOf<String?>(null) }
     var saved by remember(lk) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -287,6 +296,12 @@ internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             dict = r
             dictDone = true
             if (r == null) wantWordMt = true
+        }
+    }
+    LaunchedEffect(lk, kind) {
+        if (lk.word != null && kind == Dictionary.Kind.EE && !eeDone) {
+            ee = runCatching { Dictionary.lookup(lk.word, Dictionary.Kind.EE) }.getOrNull()
+            eeDone = true
         }
     }
     LaunchedEffect(lk, wantWordMt) {
@@ -317,9 +332,16 @@ internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
         SelectionContainer {
             Column {
                 if (lk.word != null) {
+                    TabRow(selectedTabIndex = if (kind == Dictionary.Kind.EE) 1 else 0) {
+                        Tab(selected = kind == Dictionary.Kind.EJ, onClick = { kind = Dictionary.Kind.EJ; Dictionary.lastKind = kind }, text = { Text("英和") })
+                        Tab(selected = kind == Dictionary.Kind.EE, onClick = { kind = Dictionary.Kind.EE; Dictionary.lastKind = kind }, text = { Text("英英") })
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(lk.word, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     val d = dict
-                    if (d != null) {
+                    if (kind == Dictionary.Kind.EE) {
+                        EnglishEntries(lk.word, ee, eeDone, showAll) { showAll = true }
+                    } else if (d != null) {
                         d.base?.let {
                             Text("もとの形: $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -351,7 +373,7 @@ internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
                     } else if (!dictDone) {
                         Text("…", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                     }
-                    if (wantWordMt) {
+                    if (wantWordMt && kind == Dictionary.Kind.EJ) {
                         Spacer(Modifier.height(8.dp))
                         if (d != null) Text("機械翻訳", style = MaterialTheme.typography.labelMedium)
                         Text(wordJa ?: "…", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
@@ -369,6 +391,10 @@ internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text("翻訳できませんでした（初回はネット接続が必要です）: $it", color = MaterialTheme.colorScheme.error)
         }
+        homeAsk?.let { q ->
+            Spacer(Modifier.height(16.dp))
+            HomeAiPanel(bookId, bookTitle, q, onUseGemini = { askAi(context, lk, gemini = true) })
+        }
         Spacer(Modifier.height(20.dp))
         // ほかのAIアプリや辞書で調べる用
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -376,13 +402,27 @@ internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
                 OutlinedButton({ copy(context, lk.word) }) { Text("単語をコピー") }
             }
             OutlinedButton({ copy(context, lk.sentence) }) { Text("文をコピー") }
-            Button(
-                onClick = { askAi(context, lk, gemini = true) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                ),
-            ) { Text("Geminiに聞く") }
+            // 家の PC の中継を設定してあれば、アプリの中で回答を出す（Gemini アプリも残す）
+            if (Relay.configured && homeAsk == null) {
+                Button(
+                    onClick = { homeAsk = sentencePrompt(lk) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                    ),
+                ) { Text("家のPCに聞く") }
+            }
+            if (Relay.configured) {
+                OutlinedButton({ askAi(context, lk, gemini = true) }) { Text("Geminiに聞く") }
+            } else {
+                Button(
+                    onClick = { askAi(context, lk, gemini = true) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                    ),
+                ) { Text("Geminiに聞く") }
+            }
             TextButton({ askAi(context, lk, gemini = false) }) { Text("他のAIアプリ") }
         }
         Spacer(Modifier.height(8.dp))
@@ -402,6 +442,49 @@ internal fun LookupSheet(lk: Lookup, bookTitle: String, onDone: () -> Unit) {
             }
             TextButton(onDone) { Text("閉じる") }
         }
+    }
+}
+
+/** 英英辞書（Open English WordNet）の結果 */
+@Composable
+private fun EnglishEntries(word: String, r: EjDict.Result?, done: Boolean, showAll: Boolean, onShowAll: () -> Unit) {
+    if (r == null) {
+        Text(
+            if (done) "英英辞書に見つかりませんでした" else "英英辞書を読み込んでいます…",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    r.base?.let { Text("base form: $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    var hidden = 0
+    r.entries.forEachIndexed { i, e ->
+        val limit = if (showAll) Int.MAX_VALUE else if (i == 0) 5 else 3
+        Spacer(Modifier.height(if (i == 0) 4.dp else 12.dp))
+        if (i > 0 || !e.headword.equals(word, ignoreCase = true)) {
+            Text(e.headword, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        e.pron?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        e.senses.take(limit).forEachIndexed { n, s -> EnglishSense(if (e.senses.size > 1) "${n + 1}. $s" else s) }
+        hidden += (e.senses.size - limit).coerceAtLeast(0)
+    }
+    if (hidden > 0) TextButton(onShowAll) { Text("ほかの意味も見る（${hidden}件）") }
+    Text(
+        "英英辞書: Open English WordNet 2026（CC BY 4.0）",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** 英英の1つの意味: 「(n.) 定義; "例文" ‖ 同義語」を分けて見せる（AI PDF リーダーと同じ見せ方） */
+@Composable
+private fun EnglishSense(s: String) {
+    val (main, syn) = s.split(" ‖ ", limit = 2).let { it[0] to it.getOrNull(1) }
+    val q = main.indexOf("; \"")
+    val def = if (q >= 0) main.substring(0, q) else main
+    val ex = if (q >= 0) main.substring(q + 2) else null
+    Column(Modifier.padding(top = 6.dp)) {
+        Text(def, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+        ex?.let { Text(it, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Serif, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        syn?.let { Text("= $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -453,9 +536,9 @@ private fun openGoogleTranslate(context: Context, text: String): Boolean {
  * gemini=true なら Gemini アプリを直接開く（入力欄に質問が入るので、送信ボタンを押すだけ）。
  * Gemini が無いときや gemini=false のときは共有メニューから選ぶ。
  */
-private fun askAi(context: Context, lk: Lookup, gemini: Boolean) {
+internal fun askAi(context: Context, lk: Lookup, gemini: Boolean) {
     // 単語をタップしたときも、文全体を聞く（AIに聞きたいのはたいてい文の意味）
-    val prompt = "次の英文を自然な日本語に訳して、文の組み立てやわかりにくい語句を簡単に説明してください。\n\n英文: ${lk.sentence}"
+    val prompt = sentencePrompt(lk)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, prompt)

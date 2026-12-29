@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.rokuro3.tadoku.data.Dictionary
+import com.rokuro3.tadoku.data.Relay
 import com.rokuro3.tadoku.data.Level
 import com.rokuro3.tadoku.data.Repo
 import com.rokuro3.tadoku.data.TextUtil
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
         Sync.init(applicationContext)
         Speaker.init(applicationContext)
         Dictionary.init(applicationContext)
+        Relay.init(applicationContext)
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {

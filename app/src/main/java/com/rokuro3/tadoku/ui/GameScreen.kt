@@ -149,7 +149,7 @@ fun GameScreen(book: Book, onClose: () -> Unit, onListen: (String, List<String>)
 
     lookup?.let { lk ->
         ModalBottomSheet(onDismissRequest = { lookup = null }) {
-            LookupSheet(lk, live.title, onDone = { lookup = null })
+            LookupSheet(lk, book.id, live.title, onDone = { lookup = null })
         }
     }
 }

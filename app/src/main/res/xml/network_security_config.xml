@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  家の PC の中継には Tailscale の中で http でつなぐ（Tailscale が通信を暗号化する）。
+  Android の設定では IP アドレスの範囲を指定できないため平文を許すが、
+  アプリ側（data/Relay.kt）で Tailscale のアドレスか *.ts.net 以外にはつながないようにしている。
+  （AI PDF リーダーの Android 版と同じ）
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
