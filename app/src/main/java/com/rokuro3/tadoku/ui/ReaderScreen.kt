@@ -70,7 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rokuro3.tadoku.Segment
+import com.rokuro3.tadoku.Speaker
 import com.rokuro3.tadoku.Translator
+import com.rokuro3.tadoku.WordVoice
 import com.rokuro3.tadoku.data.Book
 import com.rokuro3.tadoku.data.BookStatus
 import com.rokuro3.tadoku.data.Dictionary
@@ -337,7 +339,23 @@ internal fun LookupSheet(lk: Lookup, bookId: String, bookTitle: String, onDone: 
                         Tab(selected = kind == Dictionary.Kind.EE, onClick = { kind = Dictionary.Kind.EE; Dictionary.lastKind = kind }, text = { Text("英英") })
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text(lk.word, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(lk.word, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        // 発音を聞く（端末の読み上げ。アメリカ／イギリスは本の読み上げと同じ設定）
+                        IconButton({ WordVoice.speak(context, lk.word) }) {
+                            Icon(WordVoice.icon, "発音を聞く", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton({
+                            Speaker.changeAccent(!Speaker.british)
+                            WordVoice.speak(context, lk.word)
+                        }) {
+                            Text(if (Speaker.british) "イギリス英語" else "アメリカ英語", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    WordVoice.message?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        TextButton({ Speaker.openTtsSettings(context) }) { Text("読み上げの設定を開く") }
+                    }
                     val d = dict
                     if (kind == Dictionary.Kind.EE) {
                         EnglishEntries(lk.word, ee, eeDone, showAll) { showAll = true }
