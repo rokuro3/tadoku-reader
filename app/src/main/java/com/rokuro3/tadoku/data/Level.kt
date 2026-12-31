@@ -1,6 +1,9 @@
 package com.rokuro3.tadoku.data
 
 import android.content.Context
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
@@ -13,6 +16,9 @@ enum class Fit(val label: String) {
 }
 
 data class Estimate(val score: Int, val books: Int)
+
+/** 推定スコアの移り変わりの1点（その日までに読んだ本で計算した値） */
+data class LevelPoint(val date: LocalDate, val score: Int, val books: Int)
 
 /**
  * 本の難しさ（TOEIC相当）の推定と、読み方からの実力の推定。
@@ -158,6 +164,39 @@ object Level {
         }
         if (n == 0) return null
         return Estimate(((sum / wsum).roundToInt().coerceIn(200, 990)) / 5 * 5, n)
+    }
+
+    private fun dateOf(millis: Long): LocalDate =
+        Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+    /**
+     * その本が推定に入るようになった日。
+     * 読み終えた本は読了日、中断は最後に読んでから2週間後、それ以外は最後に読んだ日。
+     */
+    private fun countedOn(b: Book): LocalDate? {
+        if (b.feeling == 0 && isAbandoned(b)) return dateOf(b.lastReadAt).plusDays(14)
+        b.finishedOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let { return it }
+        if (b.lastReadAt > 0) return dateOf(b.lastReadAt)
+        return if (b.addedAt > 0) dateOf(b.addedAt) else null
+    }
+
+    /**
+     * 推定スコアの移り変わり。日ごとの値は保存していないので、
+     * 本が推定に入った日ごとに「その日までの本」で estimate を計算し直す。
+     * 本ごとの読み方の判定（感想・速さ）は今の記録を使うので、当時の表示とは少しずれることがある。
+     * 最後の点は今の推定と同じになる。
+     */
+    fun history(books: List<Book>, today: LocalDate = LocalDate.now()): List<LevelPoint> {
+        val dated = books.mapNotNull { b ->
+            if (bookLevel(b) <= 0 || fit(b) == null) return@mapNotNull null
+            val d = countedOn(b) ?: return@mapNotNull null
+            (if (d.isAfter(today)) today else d) to b
+        }
+        if (dated.isEmpty()) return emptyList()
+        return dated.map { it.first }.distinct().sorted().mapNotNull { day ->
+            estimate(dated.filter { !it.first.isAfter(day) }.map { it.second })
+                ?.let { LevelPoint(day, it.score, it.books) }
+        }
     }
 
     /** 推定スコアに対して、その本がどうか */

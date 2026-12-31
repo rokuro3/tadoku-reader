@@ -53,6 +53,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.rokuro3.tadoku.data.LevelPoint
 
 @Composable
 fun StatsScreen(modifier: Modifier) {
@@ -306,6 +312,11 @@ private fun LevelSection() {
         }
     }
 
+    if (est != null) {
+        Spacer(Modifier.height(12.dp))
+        LevelHistory(Level.history(books))
+    }
+
     // 本ごとの内訳
     val judged = books.filter { Level.fit(it) != null && Level.bookLevel(it) > 0 }
         .sortedByDescending { Level.bookLevel(it) }
@@ -340,6 +351,95 @@ private fun LevelSection() {
         Text(
             "感想を記録した本は感想を優先します。数字での判定の基準：スムーズ＝毎分150語以上かつ辞書が千語に3回以下／難しい＝毎分90語未満か辞書が千語に10回超／" +
                 "中断＝読みかけのまま2週間以上",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/** 推定レベル（TOEICの目安）の移り変わり。全端末の本から日ごとに計算し直したもの */
+@Composable
+private fun LevelHistory(points: List<LevelPoint>) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)
+    ) {
+        Text("推定レベルの移り変わり", style = MaterialTheme.typography.titleMedium)
+        if (points.size < 2) {
+            Text(
+                "判定できた日がまだ1日分だけです。読んだ本が増えると、ここに移り変わりのグラフが出ます。",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            return@Column
+        }
+        val first = points.first()
+        val last = points.last()
+        Text(
+            "${first.date.monthValue}/${first.date.dayOfMonth}  TOEIC ${Level.step50(first.score)} → " +
+                "いま ${Level.step50(last.score)} 点前後",
+            style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(8.dp))
+
+        val lo = ((points.minOf { it.score } - 50) / 100 * 100).coerceAtLeast(200)
+        val hi = ((points.maxOf { it.score } + 149) / 100 * 100).coerceAtMost(1000).coerceAtLeast(lo + 100)
+        val start = first.date
+        val span = ChronoUnit.DAYS.between(start, last.date).coerceAtLeast(1).toFloat()
+        val lineColor = MaterialTheme.colorScheme.primary
+        val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
+
+        Row(Modifier.fillMaxWidth().height(160.dp)) {
+            // 縦軸の目盛り（100点ごと）
+            Column(Modifier.width(36.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                Text("$hi", fontSize = 11.sp)
+                Text("$lo", fontSize = 11.sp)
+            }
+            Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 7.dp)) {
+                fun y(score: Int) = size.height * (1f - (score - lo).toFloat() / (hi - lo))
+                fun x(p: LevelPoint) = size.width * ChronoUnit.DAYS.between(start, p.date) / span
+                var g = lo
+                while (g <= hi) {
+                    drawLine(
+                        gridColor, Offset(0f, y(g)), Offset(size.width, y(g)), strokeWidth = 1.dp.toPx(),
+                        pathEffect = if (g == lo || g == hi) null else PathEffect.dashPathEffect(floatArrayOf(8f, 8f)),
+                    )
+                    g += 100
+                }
+                // 階段状につなぐ（次に本が増えるまで推定は変わらないため）
+                val path = Path()
+                points.forEachIndexed { i, p ->
+                    if (i == 0) path.moveTo(x(p), y(p.score))
+                    else {
+                        path.lineTo(x(p), y(points[i - 1].score))
+                        path.lineTo(x(p), y(p.score))
+                    }
+                }
+                drawPath(path, lineColor, style = Stroke(width = 2.5.dp.toPx()))
+                points.forEach { p -> drawCircle(lineColor, 3.5.dp.toPx(), Offset(x(p), y(p.score))) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 36.dp)) {
+            Text("${first.date.monthValue}/${first.date.dayOfMonth}", fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Text("${last.date.monthValue}/${last.date.dayOfMonth}", fontSize = 11.sp)
+        }
+
+        // 50点刻みの表示が変わった日（新しい順）
+        val changes = points.filterIndexed { i, p ->
+            i == 0 || Level.step50(p.score) != Level.step50(points[i - 1].score)
+        }.reversed().take(8)
+        Spacer(Modifier.height(8.dp))
+        changes.forEach { p ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                Text(p.date.toString(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Text(
+                    "TOEIC ${Level.step50(p.score)} ・ 根拠 ${p.books} 冊",
+                    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "その日までに読んだ本（全端末）で計算し直した目安です。本ごとの判定は今の記録（感想・速さ）を使うので、" +
+                "その日に表示されていた値と少しずれることがあります。",
             style = MaterialTheme.typography.bodySmall,
         )
     }
