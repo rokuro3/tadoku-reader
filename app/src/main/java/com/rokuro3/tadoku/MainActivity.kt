@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Level.init(applicationContext)
+        com.rokuro3.tadoku.data.ShelfFilter.init(applicationContext)
         Repo.init(applicationContext)
         // 以前に追加した本のレベルを裏で計算する
         Thread { runCatching { Repo.convertGames(); Repo.ensureLevels() } }.start()

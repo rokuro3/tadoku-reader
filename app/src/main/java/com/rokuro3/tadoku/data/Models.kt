@@ -44,6 +44,10 @@ data class Book(
     val series: String = "",
     /** ジャンル（例：文学）。空なら未分類 */
     val genre: String = "",
+    /** 共有フォルダの inbox から取り込んだとき、入っていたフォルダ（inbox からの道筋。例：fabre）。シリーズの見分けに使う */
+    val folder: String = "",
+    /** 取り込んだファイルの名前（シリーズの中の並べ順に使う） */
+    val file: String = "",
     /** ゲームブックの結末の数（0 ならふつうの本） */
     val endingsTotal: Int = 0,
     /** ゲームブック：今回通ってきた場面。最後が今いる場面で、空なら最初から */

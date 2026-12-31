@@ -221,44 +221,52 @@ object Sync {
      * 中のフォルダも見る。取り込んだファイル名は端末ごとに覚えておき、二度は取り込まない
      * （名前だけで見分けるので、フォルダを移しても取り込み直さない）。
      * 取り込み済みのファイルにあとからタグの行が付いたら、本棚の本にも付ける。
+     * 入っていたフォルダとファイル名も本に覚えておき、本棚でシリーズにまとめるのに使う
+     * （この仕組みより前に取り込んだ本には、一度だけ全部のファイルを読み直して付ける）。
      */
     private fun importInbox(dir: DocumentFile) {
         val inbox = dir.findFile("inbox") ?: dir.createDirectory("inbox") ?: return
         val done = prefs.getStringSet("imported", emptySet())!!.toMutableSet()
         // タグを確かめたファイル（名前と更新日時）。変わっていなければ読み直さない
-        val tagged = prefs.getStringSet("tagged", emptySet())!!
+        val sourcesFilled = prefs.getBoolean("sourcesFilled", false)
+        val tagged = if (sourcesFilled) prefs.getStringSet("tagged", emptySet())!! else emptySet()
         val seen = mutableSetOf<String>()
         var changed = false
-        inboxFiles(inbox).sortedBy { it.first }.forEach { (n, f) ->
-            val stamp = "$n|${f.lastModified()}"
+        inboxFiles(inbox).sortedBy { it.name }.forEach { f ->
+            val n = f.name
+            val stamp = "$n|${f.doc.lastModified()}"
             if (n in done && stamp in tagged) { seen.add(stamp); return@forEach }
             val text = runCatching {
-                appContext.contentResolver.openInputStream(f.uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                appContext.contentResolver.openInputStream(f.doc.uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
             }.getOrNull() ?: return@forEach
             if (text.isBlank()) return@forEach
             val (title, body) = TextUtil.splitTitle(text, n.removeSuffix(".txt"))
             if (n in done) {
                 val t = TextUtil.splitTags(body)
                 if (t.series.isNotEmpty() || t.genre.isNotEmpty()) Repo.fillTags(title, t.series, t.genre)
+                Repo.fillSource(title, f.folder, n)
             } else {
-                Repo.addBook(title, body)
+                Repo.addBook(title, body, f.folder, n)
                 done.add(n)
             }
             seen.add(stamp)
             changed = true
         }
         if (changed) Repo.fillTagsFromTitles()
-        prefs.edit().putStringSet("imported", done).putStringSet("tagged", seen).apply()
+        prefs.edit().putStringSet("imported", done).putStringSet("tagged", seen)
+            .putBoolean("sourcesFilled", true).apply()
     }
 
+    private class InboxFile(val name: String, val folder: String, val doc: DocumentFile)
+
     /** inbox の中の .txt（フォルダの中も含む）。「.」で始まるフォルダは同期ソフトの控えなので見ない */
-    private fun inboxFiles(dir: DocumentFile, depth: Int = 0): List<Pair<String, DocumentFile>> =
+    private fun inboxFiles(dir: DocumentFile, path: String = "", depth: Int = 0): List<InboxFile> =
         dir.listFiles().flatMap { f ->
             val n = f.name ?: return@flatMap emptyList()
             when {
                 n.startsWith(".") -> emptyList()
-                f.isDirectory -> if (depth < 3) inboxFiles(f, depth + 1) else emptyList()
-                n.endsWith(".txt") && !n.contains("sync-conflict") -> listOf(n to f)
+                f.isDirectory -> if (depth < 3) inboxFiles(f, if (path.isEmpty()) n else "$path/$n", depth + 1) else emptyList()
+                n.endsWith(".txt") && !n.contains("sync-conflict") -> listOf(InboxFile(n, path, f))
                 else -> emptyList()
             }
         }

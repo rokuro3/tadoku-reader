@@ -38,7 +38,7 @@ object Repo {
     // ---------- 本 ----------
 
     /** 本を追加する。本文の先頭に「作品:」「ジャンル:」の行があれば、分類として読み取る */
-    fun addBook(title: String, rawText: String): Book {
+    fun addBook(title: String, rawText: String, folder: String = "", file: String = ""): Book {
         val id = UUID.randomUUID().toString()
         val (text, series, genre) = TextUtil.splitTags(rawText)
         File(booksDir, "$id.txt").writeText(text)
@@ -46,7 +46,7 @@ object Repo {
         val book = Book(
             id = id, title = title.ifBlank { "無題" }, totalWords = game?.totalWords ?: TextUtil.countWords(text),
             level = Level.textLevel(game?.plainText ?: text), series = series, genre = genre,
-            endingsTotal = game?.endings?.size ?: 0,
+            endingsTotal = game?.endings?.size ?: 0, folder = folder, file = file,
         )
         books.add(0, book)
         save()
@@ -217,6 +217,13 @@ object Repo {
         val key = title.trim().lowercase()
         books.filter { it.title.trim().lowercase() == key && it.series.isEmpty() && it.genre.isEmpty() }
             .map { it.id }.forEach { setTags(it, series, genre) }
+    }
+
+    /** 以前に取り込んだ本に、inbox のどのフォルダ・ファイルから来たかを付ける（タイトルで見分ける） */
+    fun fillSource(title: String, folder: String, file: String) {
+        val key = title.trim().lowercase()
+        books.filter { it.title.trim().lowercase() == key && it.file.isEmpty() }
+            .map { it.id }.forEach { id -> update(id) { it.copy(folder = folder, file = file) } }
     }
 
     /** 自分で追加した本など、まだ分類のない本のタイトルに、分類済みの作品名が入っていれば同じ分類を付ける */
@@ -510,6 +517,7 @@ object Repo {
         put("level", b.level)
         put("readMillis", b.readMillis); put("timedWords", b.timedWords); put("feeling", b.feeling)
         put("series", b.series); put("genre", b.genre)
+        if (b.file.isNotEmpty()) { put("folder", b.folder); put("file", b.file) }
         if (b.isGame) {
             put("endingsTotal", b.endingsTotal); put("path", JSONArray(b.path))
             put("seen", JSONArray(b.seen)); put("endings", JSONArray(b.endings))
@@ -537,6 +545,8 @@ object Repo {
         feeling = o.optInt("feeling"),
         series = o.optString("series"),
         genre = o.optString("genre"),
+        folder = o.optString("folder"),
+        file = o.optString("file"),
         endingsTotal = o.optInt("endingsTotal"),
         path = strings(o, "path"), seen = strings(o, "seen"), endings = strings(o, "endings"),
         stateAt = o.optLong("stateAt"),

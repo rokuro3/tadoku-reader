@@ -62,6 +62,9 @@ import com.rokuro3.tadoku.data.DEFAULT_GENRES
 import com.rokuro3.tadoku.data.Repo
 import com.rokuro3.tadoku.data.ScoreBand
 import com.rokuro3.tadoku.data.ShelfFilter
+import com.rokuro3.tadoku.data.SeriesIndex
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.rokuro3.tadoku.data.TextUtil
 import com.rokuro3.tadoku.data.feelingLabel
 import com.rokuro3.tadoku.data.Level
@@ -96,14 +99,15 @@ fun LibraryScreen(
     fun toggle(id: String) { if (id in selected) selected.remove(id) else selected.add(id) }
     BackHandler(enabled = selecting) { endSelect() }
     val est = Level.estimate(Repo.allBooks())
-    val shown = Repo.books.filter(ShelfFilter::matches)
+    val index = SeriesIndex(Repo.books)
+    val shown = Repo.books.filter { ShelfFilter.matches(it, index) }
         .sortedWith(compareByDescending<Book> { it.lastReadAt }.thenByDescending { it.addedAt })
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize()) {
             item { TodayHeader() }
             item { ListenBar(onListen, onShowPlayer) }
-            item { ShelfFilters() }
+            item { ShelfFilters(index) }
             if (Repo.books.isNotEmpty()) {
                 item {
                     Row(
@@ -137,10 +141,30 @@ fun LibraryScreen(
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             }
             if (ShelfFilter.bySeries) {
-                // 最近読んだ作品から順に。作品の中はタイトル順（話数順）、作品名のない本は最後
-                shown.groupBy { it.series }.toList().sortedBy { it.first.isEmpty() }.forEach { (series, list) ->
-                    item(key = "series:$series") { SeriesHeader(series, list) }
-                    items(list.sortedWith(compareBy<Book, String>(TextUtil.naturalOrder) { it.title }), key = { it.id }) { row(it) }
+                // 最近読んだシリーズから順に。シリーズの中は話数の順。シリーズに入らない本は最後にふだんの順で
+                val groups = shown.groupBy(index::key)
+                groups.filterKeys { it.isNotEmpty() }.forEach { (key, list) ->
+                    val whole = index.inOrder(key, Repo.books.filter { index.key(it) == key })
+                    val open = key in ShelfFilter.opened || ShelfFilter.active
+                    val ids = list.map { it.id }
+                    item(key = "series:$key") {
+                        SeriesHeader(
+                            name = index.nameOf(key), books = whole, open = open,
+                            onToggle = { ShelfFilter.toggleOpen(key) },
+                            onOpenBook = onOpen,
+                            selecting = selecting,
+                            checked = ids.all { it in selected },
+                            onCheck = {
+                                if (ids.all { it in selected }) selected.removeAll(ids.toSet())
+                                else ids.forEach { if (it !in selected) selected.add(it) }
+                            },
+                        )
+                    }
+                    if (open) items(index.inOrder(key, list), key = { it.id }) { row(it) }
+                }
+                groups[""]?.let { singles ->
+                    if (groups.size > 1) item(key = "series:") { SinglesHeader(singles.size) }
+                    items(singles, key = { it.id }) { row(it) }
                 }
             } else {
                 items(shown, key = { it.id }) { row(it) }
@@ -301,9 +325,9 @@ fun LibraryScreen(
     }
 }
 
-/** 本棚の絞り込み（検索・状態・ジャンル・スコア・作品） */
+/** 本棚の絞り込み（検索・状態・ジャンル・スコア・シリーズ） */
 @Composable
-private fun ShelfFilters() {
+private fun ShelfFilters(index: SeriesIndex) {
     val f = ShelfFilter
     val books = Repo.books
     if (books.isEmpty()) return
@@ -329,13 +353,19 @@ private fun ShelfFilters() {
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(selected = f.bySeries, onClick = { f.bySeries = !f.bySeries }, label = { Text("作品ごとに並べる") })
+            FilterChip(selected = f.bySeries, onClick = { f.bySeries = !f.bySeries }, label = { Text("シリーズにまとめる") })
             PickChip("ジャンル", f.genre, tagOptions(books.map { it.genre })) { f.genre = it }
             PickChip("スコア", f.score, ScoreBand.entries.map { it to it.label }) { f.score = it }
-            PickChip("作品", f.series, tagOptions(books.map { it.series })) { f.series = it }
+            PickChip("シリーズ", f.series, seriesOptions(books, index)) { f.series = it }
         }
     }
 }
+
+/** 今あるシリーズと冊数の一覧。シリーズに入らない本は「シリーズなし」として最後に出す */
+private fun seriesOptions(books: List<Book>, index: SeriesIndex): List<Pair<String, String>> =
+    books.groupingBy(index::key).eachCount().toList()
+        .sortedWith(compareBy<Pair<String, Int>> { it.first.isEmpty() }.thenByDescending { it.second })
+        .map { (k, c) -> k to "${index.nameOf(k).ifEmpty { "シリーズなし" }}（$c）" }
 
 /** 今ある名前と冊数の一覧。空の名前は「未分類」として最後に出す */
 private fun tagOptions(names: List<String>): List<Pair<String, String>> =
@@ -360,13 +390,67 @@ private fun <T : Any> PickChip(name: String, selected: T?, options: List<Pair<T,
     }
 }
 
+/** シリーズの見出し。押すと開け閉めする。何話中何話読んだかと、次に読む話を出す */
 @Composable
-private fun SeriesHeader(series: String, list: List<Book>) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(series.ifEmpty { "作品名なし" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Text("読了 ${list.count { it.status == BookStatus.FINISHED }} / ${list.size}", style = MaterialTheme.typography.bodySmall)
+private fun SeriesHeader(
+    name: String, books: List<Book>, open: Boolean, onToggle: () -> Unit, onOpenBook: (String) -> Unit,
+    selecting: Boolean, checked: Boolean, onCheck: () -> Unit,
+) {
+    val done = books.count { it.status == BookStatus.FINISHED }
+    val next = books.firstOrNull { it.status == BookStatus.READING }
+        ?: books.firstOrNull { it.status != BookStatus.FINISHED }
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(top = 1.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle)
+                .padding(start = if (selecting) 4.dp else 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selecting) Checkbox(checked = checked, onCheckedChange = { onCheck() })
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("${books.size}話中 $done 話読了", style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { if (books.isEmpty()) 0f else done.toFloat() / books.size },
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                )
+                if (next != null && !selecting) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            (if (next.status == BookStatus.READING) "読書中: " else "次: ") + next.title,
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton({ onOpenBook(next.id) }) { Text(if (next.status == BookStatus.READING) "続きを読む" else "読む") }
+                    }
+                } else if (next == null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("全部読み終えました", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Icon(
+                if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                if (open) "閉じる" else "開く",
+            )
         }
+    }
+}
+
+@Composable
+private fun SinglesHeader(count: Int) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(top = 1.dp)) {
+        Text(
+            "シリーズに入っていない本（${count}冊）",
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.titleSmall,
+        )
     }
 }
 
