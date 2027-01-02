@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,7 +14,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -35,6 +39,10 @@ data class RemoteData(
     val books: List<Book>,
     val vocab: List<VocabEntry>,
     val vocabDeleted: Set<String>,
+    /** その端末のアプリの版（この仕組みより前の版は空） */
+    val appVersion: String = "",
+    /** 既読・未読を端末間で合わせられない古い版（12/24 より前）のファイルか */
+    val oldApp: Boolean = false,
 )
 
 /**
@@ -46,6 +54,11 @@ data class RemoteData(
  * 本ごとの読書記録と単語帳は tadoku-data-<端末ID>.json に書き出し、ほかの端末の分を読み込んで
  * 読み終えた本・推定レベル・おすすめ・単語帳を全端末分でまとめる（本文は共有しない）。
  * 古い版のアプリはこのファイルを読まないので、混ざっていても問題ない。
+ *
+ * いつ同期するか：アプリを開いている間は数秒ごとに共有フォルダを見て、ほかの端末のファイルが
+ * 変わっていたら、すぐに全端末のファイルを読み直す（変わっていなくても1分ごとに読み直す）。
+ * この端末で読み進めたり状態を変えたりしたら、数秒のうちに書き出す。
+ * 書き出すのは中身が変わったときだけ（同じ中身を書き直すと、ほかの端末が「変わった」と読み直し続けてしまうため）。
  */
 object Sync {
     private const val PREFIX = "tadoku-log-"
@@ -74,7 +87,16 @@ object Sync {
         deviceName = prefs.getString("deviceName", null) ?: defaultName()
         folder = prefs.getString("folder", null)?.let(Uri::parse)
         lastSync = prefs.getString("lastSync", "") ?: ""
+        appVersion = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull() ?: ""
+        // 本棚の変化（読み進めた・状態を変えた・単語を足した）を数秒のうちに共有フォルダへ
+        Repo.onSaved = { requestSoon() }
     }
+
+    /** この端末のアプリの版（ほかの端末に、古い版のままか分かるよう書き出す） */
+    var appVersion = ""
+        private set
 
     private fun defaultName(): String =
         runCatching { Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME) }
@@ -120,6 +142,97 @@ object Sync {
         scope.launch { syncNow() }
     }
 
+    // syncNow（@Synchronized で Sync 自体を鍵にする）と別の鍵。画面の側から呼んでも同期の終わりを待たせない
+    private val jobLock = Any()
+    private var soonJob: Job? = null
+
+    /** 数秒後に同期する。続けて呼ばれても、待っている間はまとめて1回（読みながら何度も書かないように） */
+    fun requestSoon() {
+        synchronized(jobLock) {
+            if (folder == null || soonJob?.isActive == true) return
+            soonJob = scope.launch {
+                delay(3_000)
+                syncNow()
+            }
+        }
+    }
+
+    private var watchJob: Job? = null
+
+    /**
+     * アプリを開いている間、共有フォルダを見張る。
+     * 4秒ごとにほかの端末のファイル（と inbox）の更新日時と大きさを調べ、変わっていたらすぐ全部読み直す。
+     * 変わったように見えなくても、1分ごとに読み直す（取りこぼし対策）。
+     */
+    fun startWatching() {
+        synchronized(jobLock) { startWatchingLocked() }
+    }
+
+    private fun startWatchingLocked() {
+        if (watchJob?.isActive == true) return
+        watchJob = scope.launch {
+            var sinceFull = 0L
+            while (isActive) {
+                delay(4_000)
+                sinceFull += 4_000
+                if (folder == null) continue
+                val snap = runCatching { snapshot() }.getOrNull()
+                if (sinceFull >= 60_000 || (snap != null && snap != lastSnapshot)) {
+                    sinceFull = 0
+                    syncNow()
+                }
+            }
+        }
+    }
+
+    fun stopWatching() {
+        synchronized(jobLock) {
+            watchJob?.cancel()
+            watchJob = null
+        }
+    }
+
+    /** 前回の同期を始めたときの、ほかの端末のファイルの様子 */
+    @Volatile
+    private var lastSnapshot: String? = null
+
+    /**
+     * ほかの端末のファイルと inbox の「名前・更新日時・大きさ」を1回の問い合わせでまとめて取る
+     * （DocumentFile で1つずつ聞くより軽い）。
+     */
+    private fun snapshot(): String? {
+        val uri = folder ?: return null
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        val cols = arrayOf(
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        val rows = mutableListOf<String>()
+        appContext.contentResolver.query(children, cols, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val n = c.getString(0) ?: continue
+                val watched = n == "inbox" ||
+                    ((n.startsWith(PREFIX) || n.startsWith(DATA_PREFIX)) && !n.contains(deviceId) && !n.contains("sync-conflict"))
+                if (watched) rows.add("$n|${c.getLong(1)}|${c.getLong(2)}")
+            }
+        } ?: return null
+        return rows.sorted().joinToString("\n")
+    }
+
+    /** 最後に書き出した中身（更新時刻の行を除く）。同じなら書き直さない */
+    private val written = mutableMapOf<String, String>()
+
+    /** 中身が前回と同じで、ファイルもそのまま残っていれば書かない */
+    private fun writeIfChanged(dir: DocumentFile, name: String, mime: String, key: String, text: () -> String) {
+        val existing = dir.findFile(name)
+        if (existing != null && written[name] == key) return
+        val file = existing ?: dir.createFile(mime, name) ?: throw IllegalStateException("ファイルを作れません")
+        appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(text().toByteArray()) }
+            ?: throw IllegalStateException("ファイルに書き込めません")
+        written[name] = key
+    }
+
     /** 自分の記録を書き出し、ほかの端末の記録を読み込む */
     @Synchronized
     fun syncNow() {
@@ -128,6 +241,8 @@ object Sync {
             val dir = DocumentFile.fromTreeUri(appContext, uri)
                 ?: throw IllegalStateException("フォルダを開けません")
             if (!dir.canWrite()) throw IllegalStateException("フォルダに書き込めません。選び直してください")
+            // 読む前の様子を覚えておく（読んでいる間に届いた変化は、次の見張りで拾う）
+            lastSnapshot = runCatching { snapshot() }.getOrNull()
             // 先に読み込んで、ほかの端末で消した単語・変えた既読未読を反映してから書き出す
             readOthers(dir)
             readOtherData(dir)
@@ -145,23 +260,20 @@ object Sync {
 
     private fun ownFileName() = "$PREFIX$deviceId.txt"
 
+    private fun nowText() = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+
     private fun writeOwn(dir: DocumentFile) {
-        val name = ownFileName()
-        val file = dir.findFile(name) ?: dir.createFile("text/plain", name)
-            ?: throw IllegalStateException("ファイルを作れません")
-        val text = buildOwnText()
-        appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(text.toByteArray()) }
-            ?: throw IllegalStateException("ファイルに書き込めません")
+        writeIfChanged(dir, ownFileName(), "text/plain", buildOwnText("")) { buildOwnText(nowText()) }
     }
 
-    private fun buildOwnText(): String = buildString {
-        val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    private fun buildOwnText(now: String): String = buildString {
         val own = Repo.logs.values.sortedByDescending { it.date }
         appendLine("# 多読の記録（$deviceName）")
         appendLine()
         appendLine("- 端末ID: $deviceId")
         appendLine("- 端末名: $deviceName")
         appendLine("- 更新: $now")
+        appendLine("- アプリ: $appVersion")
         appendLine("- この端末の累計: %,d 語 / 読了 %d 冊".format(own.sumOf { it.words }, own.sumOf { it.booksFinished }))
         appendLine()
         appendLine("| 日付 | 語数 | 読了 |")
@@ -175,14 +287,13 @@ object Sync {
      */
     private fun writeProfile(dir: DocumentFile) {
         val name = "tadoku-profile-$deviceId.md"
-        val file = dir.findFile(name) ?: dir.createFile("text/markdown", name) ?: return
         val allBooks = Repo.allBooks()
         val est = Level.estimate(allBooks)
         val plan = NextText.plan()
-        val text = buildString {
+        fun text(now: String) = buildString {
             appendLine("# 多読プロフィール（$deviceName）")
             appendLine()
-            appendLine("更新: ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}")
+            appendLine("更新: $now")
             appendLine("範囲: 全端末（${(listOf(deviceName) + Repo.remote.values.map { it.name }).joinToString("、")}）の記録をまとめたもの")
             appendLine()
             appendLine("## 推定レベル")
@@ -213,7 +324,7 @@ object Sync {
             appendLine("## 単語帳（新しい順、最大50語）")
             Repo.allVocab().take(50).forEach { appendLine("- ${it.word} — ${it.meaning}") }
         }
-        appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(text.toByteArray()) }
+        runCatching { writeIfChanged(dir, name, "text/markdown", text("")) { text(nowText()) } }
     }
 
     /**
@@ -283,7 +394,12 @@ object Sync {
             if (id == deviceId) return@forEach
             val text = runCatching {
                 appContext.contentResolver.openInputStream(f.uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-            }.getOrNull() ?: return@forEach
+            }.getOrNull()
+            if (text.isNullOrBlank()) {
+                // 同期の途中などで読めなかったら、前回の分を使う（合計から一時的に消えないように）
+                Repo.others[id]?.let { found[id] = it }
+                return@forEach
+            }
             val days = mutableMapOf<String, DayLog>()
             var name = id
             var updated = ""
@@ -306,17 +422,19 @@ object Sync {
 
     private fun writeOwnData(dir: DocumentFile) {
         val name = "$DATA_PREFIX$deviceId.json"
-        val file = dir.findFile(name) ?: dir.createFile("application/json", name) ?: return
         val root = JSONObject().apply {
             put("version", 1)
             put("deviceId", deviceId)
             put("deviceName", deviceName)
-            put("updated", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
+            put("appVersion", appVersion)
             put("books", JSONArray().apply { Repo.books.toList().forEach { put(Repo.bookToJson(it)) } })
             put("vocab", JSONArray().apply { Repo.vocab.toList().forEach { put(Repo.vocabToJson(it)) } })
             put("vocabDeleted", JSONArray().apply { Repo.vocabDeleted.toList().forEach { put(it) } })
         }
-        appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(root.toString(1).toByteArray()) }
+        val key = root.toString()
+        runCatching {
+            writeIfChanged(dir, name, "application/json", key) { root.put("updated", nowText()).toString(1) }
+        }
     }
 
     private fun readOtherData(dir: DocumentFile) {
@@ -333,7 +451,9 @@ object Sync {
                 val books = o.optJSONArray("books")?.let { a -> (0 until a.length()).map { Repo.bookFromJson(a.getJSONObject(it)) } } ?: emptyList()
                 val vocab = o.optJSONArray("vocab")?.let { a -> (0 until a.length()).map { Repo.vocabFromJson(a.getJSONObject(it)) } } ?: emptyList()
                 val deleted = o.optJSONArray("vocabDeleted")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet()
-                RemoteData(id, o.optString("deviceName", id), o.optString("updated"), books, vocab, deleted)
+                // 既読・未読を合わせる仕組み（stateAt）がない版の書き出しか
+                val old = o.optJSONArray("books")?.let { a -> a.length() > 0 && (0 until a.length()).none { a.getJSONObject(it).has("stateAt") } } ?: false
+                RemoteData(id, o.optString("deviceName", id), o.optString("updated"), books, vocab, deleted, o.optString("appVersion"), old)
             }.getOrNull() ?: return@forEach   // 同期の途中などで壊れていたら、今回は前の分を使う
             found[id] = data
         }

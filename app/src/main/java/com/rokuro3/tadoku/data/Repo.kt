@@ -261,10 +261,14 @@ object Repo {
      */
     fun applyRemoteStates() {
         if (remote.isEmpty()) return
+        val open = openBookId
         val byKey = remote.values.flatMap { it.books }.groupBy(::bookKey)
         var changed = false
         for (i in books.indices) {
             val local = books.getOrNull(i) ?: break   // 同期中に画面で削除されたとき
+            // 今この端末で開いている本は、読んでいる位置が飛ばないよう閉じてから合わせる
+            // （閉じるまでに読み進めればこの端末の状態が新しくなり、ほかの端末へ伝わる）
+            if (local.id == open) continue
             val best = byKey[bookKey(local)]?.maxByOrNull { it.stateTime } ?: continue
             if (best.stateTime <= local.stateTime) continue
             if (sameState(best, local)) continue
@@ -458,7 +462,19 @@ object Repo {
 
     // ---------- 保存・読み込み ----------
 
+    /** 今開いている本（その間はほかの端末の状態で上書きしない） */
+    @Volatile
+    var openBookId: String? = null
+
+    /** 保存したら呼ぶ（共有フォルダへの書き出しを頼む） */
+    var onSaved: (() -> Unit)? = null
+
     private fun save() {
+        saveFile()
+        onSaved?.invoke()
+    }
+
+    private fun saveFile() {
         val root = JSONObject()
         root.put("version", 1)
         root.put("dailyGoal", dailyGoal)

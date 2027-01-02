@@ -113,14 +113,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // アプリを開いたとき・閉じたときに共有フォルダと同期する
+    // アプリを開いたとき・閉じたときに共有フォルダと同期する。開いている間は見張って、変化があればすぐ同期する
     override fun onResume() {
         super.onResume()
         Sync.syncAsync()
+        Sync.startWatching()
     }
 
     override fun onPause() {
         super.onPause()
+        Sync.stopWatching()
         Sync.syncAsync()
     }
 

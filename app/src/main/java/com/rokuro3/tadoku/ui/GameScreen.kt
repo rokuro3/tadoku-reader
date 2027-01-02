@@ -60,7 +60,13 @@ fun GameScreen(book: Book, onClose: () -> Unit, onListen: (String, List<String>)
     var lookup by remember { mutableStateOf<Lookup?>(null) }
 
     LaunchedEffect(Unit) { Dictionary.preload() }
-    DisposableEffect(book.id) { onDispose { Sync.syncAsync() } }
+    DisposableEffect(book.id) {
+        Repo.openBookId = book.id
+        onDispose {
+            if (Repo.openBookId == book.id) Repo.openBookId = null
+            Sync.syncAsync()
+        }
+    }
 
     val live = Repo.book(book.id) ?: book
     // 途中で本文が変わっていて場面が見つからなければ、最初から

@@ -124,9 +124,11 @@ fun ReaderScreen(book: Book, onClose: () -> Unit, onListen: (List<Segment>) -> U
             }
     }
     DisposableEffect(book.id) {
+        Repo.openBookId = book.id
         onDispose {
             val i = listState.firstVisibleItemIndex.coerceIn(0, paragraphs.size)
             Repo.recordProgress(book.id, i.coerceAtMost(paragraphs.size - 1), prefix[i])
+            if (Repo.openBookId == book.id) Repo.openBookId = null
             Sync.syncAsync()
         }
     }

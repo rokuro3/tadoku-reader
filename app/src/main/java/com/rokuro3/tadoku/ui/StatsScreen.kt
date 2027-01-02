@@ -238,7 +238,11 @@ private fun SyncSection() {
         Text("端末ごとの累計", style = MaterialTheme.typography.labelLarge)
         DeviceRow("${Sync.deviceName}（この端末）", Repo.ownTotalWords, Repo.ownWordsOn(Repo.today()), "")
         Repo.others.values.sortedBy { it.name }.forEach { r ->
-            DeviceRow(r.name, r.days.values.sumOf { it.words }, r.days[Repo.today()]?.words ?: 0, r.updated)
+            val data = Repo.remote[r.id]
+            DeviceRow(
+                r.name, r.days.values.sumOf { it.words }, r.days[Repo.today()]?.words ?: 0, r.updated,
+                warning = if (data?.oldApp == true) "この端末のアプリは古い版です。更新すると既読・未読と読んだ位置も揃います" else null,
+            )
         }
         if (Repo.others.isEmpty()) {
             Text(
@@ -269,11 +273,12 @@ private fun SyncSection() {
 }
 
 @Composable
-private fun DeviceRow(name: String, total: Int, today: Int, updated: String) {
+private fun DeviceRow(name: String, total: Int, today: Int, updated: String, warning: String? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.bodyMedium)
             if (updated.isNotEmpty()) Text("更新 $updated", style = MaterialTheme.typography.bodySmall)
+            warning?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
         Column(horizontalAlignment = Alignment.End) {
             Text("%,d 語".format(total), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
